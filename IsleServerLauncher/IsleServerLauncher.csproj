@@ -23,6 +23,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Embeds the IsleWebControl dashboard in the Web Control tab (M16).
+         The WebView2 Runtime itself is preinstalled on Windows 11 and current
+         Windows 10 builds via the Evergreen distribution, but is not
+         guaranteed present on every machine - handle CoreWebView2InitializationCompleted
+         failures gracefully rather than assuming it's always there. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4129.50" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Resource Include="AppIcon.ico" />
   </ItemGroup>
 

@@ -33,7 +33,18 @@ namespace IsleServerLauncher
         private readonly DiscordWebhookService _discordWebhookService;
         private readonly BackupService _backupService;
         private readonly PresetManager _presetManager;
+        private readonly IsleWebControlService _isleWebControlService;
+
+        // IsleWebControl config fields with no UI binding yet (M14 territory) -
+        // cached here on load and round-tripped on save so SaveSettings doesn't
+        // wipe them out. See MainWindow.Handlers.Configuration.cs.
+        private string _webControlAdminToken = "";
+        private int _webControlPort = 8787;
+        private bool _webControlAutoStart = false;
         private System.Windows.Threading.DispatcherTimer? _nextRestartUpdateTimer;
+        private System.Windows.Threading.DispatcherTimer? _webControlHealthTimer;
+        private System.Windows.Threading.DispatcherTimer? _webControlLogTailTimer;
+        private long _webControlLogPosition = 0;
 
         // Maintenance Timers
         private System.Windows.Threading.DispatcherTimer? _wipeCorpsesTimer;
@@ -116,11 +127,16 @@ namespace IsleServerLauncher
                 _discordWebhookService = new DiscordWebhookService(_logger);
                 _backupService = new BackupService(_serverFolder, _logger);
                 _presetManager = new PresetManager(_serverFolder, _logger);
+                _isleWebControlService = new IsleWebControlService(_serverFolder, @"C:\Code\the-isle-mod", _logger);
 
                 // Subscribe to events
                 _serverManager.StateChanged += OnServerStateChanged;
+                _serverManager.StateChanged += OnServerStateChangedForWebControl;
                 _serverManager.CrashDetected += OnServerCrashed;
                 _serverManager.AutoRestarted += OnServerAutoRestarted;
+
+                _isleWebControlService.BackendStateChanged += (_, _) =>
+                    Dispatcher.Invoke(RefreshWebControlStatus);
 
                 _scheduledRestartService.RestartScheduled += OnRestartScheduled;
                 _scheduledRestartService.RestartTriggered += async (s, e) =>
@@ -157,6 +173,13 @@ namespace IsleServerLauncher
                 _nextRestartUpdateTimer.Tick += UpdateNextRestartDisplay;
                 _nextRestartUpdateTimer.Tick += UpdateNextBackupDisplay;
                 _nextRestartUpdateTimer.Start();
+
+                _webControlHealthTimer = new System.Windows.Threading.DispatcherTimer();
+                _webControlHealthTimer.Interval = TimeSpan.FromSeconds(5);
+                _webControlHealthTimer.Tick += WebControlHealthTimer_Tick;
+                _webControlHealthTimer.Start();
+
+                InitializeWebControlLogTail();
 
                 _logger.Info("Launcher initialized successfully");
 
@@ -204,6 +227,9 @@ namespace IsleServerLauncher
             _chatMonitorTimer?.Stop();
             _wipeCorpsesTimer?.Stop();
             _rconSaveTimer?.Stop();
+            _webControlHealthTimer?.Stop();
+            _webControlLogTailTimer?.Stop();
+            webDashboard.Dispose();
             StopAutoBroadcast();
             _chatWebhookBatchTimer?.Dispose();
             _scheduledRestartService.Stop();
@@ -529,6 +555,17 @@ namespace IsleServerLauncher
                 txtAutoBroadcastMessage.Text = config.AutoBroadcastMessage;
                 txtAutoBroadcastInterval.Text = config.AutoBroadcastIntervalMinutes.ToString();
                 mnuCheckUpdatesOnStartup.IsChecked = config.CheckUpdatesOnStartup;
+
+                // IsleWebControl - kept out of the giant positional UIConfigurationMapper
+                // call above; that parameter list is long enough that inserting into the
+                // middle risks silently shifting every argument after it.
+                txtWebControlRepoPath.Text = config.IsleWebControlRepoPath;
+                _isleWebControlService.RepoPath = config.IsleWebControlRepoPath;
+                _webControlAdminToken = config.WebControlAdminToken;
+                _webControlPort = config.WebControlPort;
+                _webControlAutoStart = config.WebControlAutoStartWithServer;
+                chkWebControlAutoStart.IsChecked = _webControlAutoStart;
+                RefreshWebControlStatus();
 
                 _isLoadingConfig = false;
                 SyncFixedRestartTimesToList();

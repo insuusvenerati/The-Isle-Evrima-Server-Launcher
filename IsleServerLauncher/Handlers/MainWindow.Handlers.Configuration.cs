@@ -82,6 +82,18 @@ namespace IsleServerLauncher
                     chkEnableLogTheIsleAntiCheatVerbose,
                     _currentTheme); // <--- Added missing argument here
 
+                // IsleWebControl - kept out of BuildConfigurationFromUI's positional
+                // parameter list for the same reason as the load side (see LoadConfiguration).
+                // Token/port/auto-start aren't UI-bound yet (M14), so round-trip the
+                // cached values from the last load rather than defaulting them to "" -
+                // BuildConfigurationFromUI has no way to know about them and would
+                // otherwise silently wipe out a token a future session generated.
+                config.IsleWebControlRepoPath = txtWebControlRepoPath.Text?.Trim() ?? "";
+                config.WebControlAdminToken = _webControlAdminToken;
+                config.WebControlPort = _webControlPort;
+                config.WebControlAutoStartWithServer = _webControlAutoStart;
+                _isleWebControlService.RepoPath = config.IsleWebControlRepoPath;
+
                 _configManager.SaveConfiguration(config);
                 UpdateRconClient(config.RconPort, config.RconPassword);
 

@@ -115,6 +115,12 @@ namespace IsleServerLauncher.Services
         public bool AutoInjectAfterRestart { get; set; } = false;
         public int AutoInjectDelaySeconds { get; set; } = 5;
 
+        // IsleWebControl (UE4SS stats/control mod + companion web app)
+        public string IsleWebControlRepoPath { get; set; } = @"C:\Code\the-isle-mod";
+        public string WebControlAdminToken { get; set; } = "";
+        public int WebControlPort { get; set; } = 8787;
+        public bool WebControlAutoStartWithServer { get; set; } = false;
+
         // Auto Broadcast
         public bool AutoBroadcastEnabled { get; set; } = false;
         public string AutoBroadcastMessage { get; set; } = "";
@@ -369,6 +375,12 @@ namespace IsleServerLauncher.Services
                     config.AutoInjectDelaySeconds = int.TryParse(GetConfigValue(settings, "AutoInjectDelaySeconds") ?? "5", out int autoInjectDelay)
                         ? autoInjectDelay
                         : 5;
+
+                    // IsleWebControl
+                    config.IsleWebControlRepoPath = GetConfigValue(settings, "IsleWebControlRepoPath") ?? @"C:\Code\the-isle-mod";
+                    config.WebControlAdminToken = GetConfigValue(settings, "WebControlAdminToken") ?? "";
+                    config.WebControlPort = int.TryParse(GetConfigValue(settings, "WebControlPort") ?? "8787", out int webPort) ? webPort : 8787;
+                    config.WebControlAutoStartWithServer = GetBoolValue(settings, "WebControlAutoStartWithServer");
 
                     // Auto Broadcast
                     config.AutoBroadcastEnabled = GetBoolValue(settings, "AutoBroadcastEnabled");
@@ -801,6 +813,12 @@ namespace IsleServerLauncher.Services
                 settings.AppendLine($"UseModBatInjection={config.UseModBatInjection.ToString().ToLower()}");
                 settings.AppendLine($"AutoInjectAfterRestart={config.AutoInjectAfterRestart.ToString().ToLower()}");
                 settings.AppendLine($"AutoInjectDelaySeconds={config.AutoInjectDelaySeconds}");
+
+                // IsleWebControl
+                settings.AppendLine($"IsleWebControlRepoPath={config.IsleWebControlRepoPath}");
+                settings.AppendLine($"WebControlAdminToken={config.WebControlAdminToken}");
+                settings.AppendLine($"WebControlPort={config.WebControlPort}");
+                settings.AppendLine($"WebControlAutoStartWithServer={config.WebControlAutoStartWithServer.ToString().ToLower()}");
 
                 // Auto Broadcast
                 settings.AppendLine($"AutoBroadcastEnabled={config.AutoBroadcastEnabled.ToString().ToLower()}");
