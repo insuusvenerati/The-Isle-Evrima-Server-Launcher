@@ -135,8 +135,14 @@ namespace IsleServerLauncher
                 _serverManager.CrashDetected += OnServerCrashed;
                 _serverManager.AutoRestarted += OnServerAutoRestarted;
 
+                // BackendStateChanged can fire from a background ThreadPool thread
+                // (Process.Exited) as well as synchronously from the UI thread -
+                // BeginInvoke queues and returns immediately either way, rather
+                // than blocking the raising thread until the UI thread services
+                // it (which, called from two threads in close succession, is what
+                // froze the window - see the comment in IsleWebControlService.StopBackend).
                 _isleWebControlService.BackendStateChanged += (_, _) =>
-                    Dispatcher.Invoke(RefreshWebControlStatus);
+                    Dispatcher.BeginInvoke(RefreshWebControlStatus);
 
                 _scheduledRestartService.RestartScheduled += OnRestartScheduled;
                 _scheduledRestartService.RestartTriggered += async (s, e) =>

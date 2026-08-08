@@ -351,9 +351,15 @@ namespace IsleServerLauncher.Services
             }
             finally
             {
+                // Do NOT also raise BackendStateChanged here - proc.Exited (wired
+                // in StartBackendAsync) fires independently once the OS actually
+                // reports the kill, on a ThreadPool thread. Firing it a second
+                // time from here raced two concurrent Dispatcher.Invoke calls
+                // (one same-thread from this synchronous call path, one
+                // cross-thread from Exited) into the same non-reentrant
+                // RefreshWebControlStatus chain and froze the UI thread.
                 _backendProcess.Dispose();
                 _backendProcess = null;
-                BackendStateChanged?.Invoke(this, false);
             }
         }
 
