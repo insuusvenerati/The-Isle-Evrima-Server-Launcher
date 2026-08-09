@@ -15,6 +15,20 @@ namespace IsleOverlay.Services
         public string SteamId64 { get; set; } = "";
         public string BackendHost { get; set; } = "127.0.0.1";
         public int BackendPort { get; set; } = 8787;
+
+        /// <summary>
+        /// Bearer token sent with every backend call. Named for the shared
+        /// ADMIN_TOKEN it originally held, and it still accepts that, but the
+        /// value a player should put here is their own personal overlay token
+        /// (issued from their page in the dashboard), which carries only their
+        /// own permissions.
+        ///
+        /// No longer optional: the backend's read path used to be open, so the
+        /// HUD and map worked without any token and this was needed only for
+        /// the skin panel. With player accounts every read is scoped to a
+        /// caller, so an empty value now means the roster feed is refused and
+        /// the HUD never populates.
+        /// </summary>
         public string AdminToken { get; set; } = "";
 
         // Defaults chosen to avoid colliding with common game binds; changeable later.

@@ -53,7 +53,7 @@ bug to be fixed short of injecting.
    SteamId64=76561198000000000
    BackendHost=127.0.0.1
    BackendPort=8787
-   AdminToken=
+   AdminToken=isle_your-personal-overlay-token
    ToggleHudHotkey=Ctrl+Alt+H
    ToggleInteractiveHotkey=Ctrl+Alt+I
    ToggleFullscreenMapHotkey=Ctrl+Alt+M
@@ -76,16 +76,26 @@ feed the dashboard consumes. Without it the HUD just reads
 Use your **SteamID64** (the 17-digit `7656119…` form), not a vanity URL name.
 `steamid.io` or the launcher's player list will both give you it.
 
-### `AdminToken` — only for the skin panel
+### `AdminToken` — now required
 
-Everything the HUD and map do is read-only, over the unauthenticated read path.
-The token is only needed for the skin editor, which uses the same
-`POST /api/players/:steam/skin` endpoint the dashboard uses and therefore the
-same admin auth. Leave it empty if you don't want the skin panel; the HUD and
-map work fine without it.
+This used to be optional, needed only for the skin panel, because the backend's
+read path was unauthenticated. It isn't any more: with player accounts, the
+roster feed is scoped per-viewer and every read requires a caller. Without a
+token the overlay's WebSocket is refused and the HUD sits at `connecting...`
+forever.
 
-It's the same value as the backend's `ADMIN_TOKEN` / the launcher's
-`WebControlAdminToken`.
+The field takes either of two things:
+
+- **Your personal overlay token** — what a player should use. Sign in at the
+  dashboard, open the *Overlay token* panel on your own page, and create one.
+  It carries *your* permissions: your own stats, your own position, your own
+  colors, and nothing about anyone else.
+- **The shared `ADMIN_TOKEN`** (the launcher's `WebControlAdminToken`) — the
+  operator's own key. Grants admin. Don't hand this out; that's what personal
+  tokens are for.
+
+Only a hash of a personal token is stored, so a lost one is replaced, never
+recovered. See `docs/accounts.md` in the mod repo.
 
 ---
 
