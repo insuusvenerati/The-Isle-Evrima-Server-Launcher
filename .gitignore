@@ -21,3 +21,7 @@ Desktop.ini
 # Logs
 *.log
 *.lscache
+
+# Third-party map tiles/composite (sourced from a community site for
+# IsleOverlay's minimap) — local use only, not ours to redistribute
+IsleOverlay/Assets/Maps/

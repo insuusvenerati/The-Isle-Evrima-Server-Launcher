@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <Version>0.1.0</Version>
+    <FileVersion>0.1.0.0</FileVersion>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <Product>IsleOverlay</Product>
+    <Copyright>Copyright (c) 2026 Sibercat</Copyright>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Same version as IsleServerLauncher's dashboard tab (M16) - the overlay
+         embeds the same web/frontend build via WebView2 rather than a second
+         native UI implementation. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4129.50" />
+  </ItemGroup>
+
+  <!-- Assets\Maps\ (see O0) is reference/calibration material only, not a
+       build input - the map itself is served by the Node backend from
+       web/frontend/public/maps/ and rendered inside the WebView2 content,
+       same as every other overlay UI element. -->
+
+</Project>
