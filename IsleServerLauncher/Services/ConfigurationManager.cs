@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -191,6 +191,59 @@ namespace IsleServerLauncher.Services
 
     public class ConfigurationManager
     {
+        // UE reads a Config property only from its owning class's section, so these names
+        // decide which keys the game actually sees. Verified against the Dumper-7 SDK:
+        // AdminsSteamIDs / WhitelistIDs / VIPs / AllowedClasses live on ATIGameStateBase,
+        // while DisallowedAIClasses / AIDensity / bSpawnAI live on ATIGameSession.
+        private const string SessionSection = "/Script/TheIsle.TIGameSession";
+        private const string StateSection = "/Script/TheIsle.TIGameStateBase";
+
+        // These decide what the UI is allowed to represent, and they are anchored on purpose: an
+        // entry is shown only when the WHOLE value is something the game can act on. Matching a
+        // prefix instead would surface "AllowedClasses=BP_Deer.BP_Deer_C" as "BP_Deer" and save
+        // it back truncated, and would list "AdminsSteamIDs=<id> (Bob)" as a live admin when the
+        // game reads that entire string as the ID and grants Bob nothing. Values that don't
+        // match are carried through untouched instead - see SplitIniEntries.
+        private static readonly Regex ClassNameEntry =
+            new Regex("^" + InputValidator.PlayableClassNamePattern + "$", RegexOptions.Compiled);
+        private static readonly Regex SteamIdEntry = new Regex(@"^\d+$", RegexOptions.Compiled);
+
+        // AI class identifiers can't be pattern-checked - they are FNames from level data that
+        // the SDK dump doesn't expose, and the built-in list holds labels like "Frogs/Toads".
+        // So accept anything that wouldn't corrupt the file if written back out.
+        private static readonly Regex AiClassEntry =
+            new Regex(@"^[^=\[\]()""\r\n]+$", RegexOptions.Compiled);
+
+        // Versions up to 1.0.11 shipped display labels here rather than the identifiers the game
+        // matches on, so these entries sat in Game.ini doing nothing. Confirmed on a live server
+        // that "Chicken" suppresses the spawn and "Chickens" does not. The admin's intent when
+        // they ticked the old label is unambiguous, so carry it across to the name that works
+        // instead of leaving a setting that silently fails.
+        private static readonly Dictionary<string, string> LegacyAiNames =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Chickens"] = "Chicken",
+                ["Turtles"] = "SeaTurtle",
+                ["Frogs/Toads"] = "Bullfrog",
+                ["Crabs"] = "Crab",
+            };
+
+        // Labels with no identifier behind them at all. "Various Fish" has a space and a plural,
+        // so it can never be an FName the game matches on, and there is no BP_AI fish controller
+        // for it to have come from. Dropping it beats leaving a tickbox that cannot do anything.
+        private static readonly HashSet<string> RetiredAiNames =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Various Fish" };
+
+        /// <summary>
+        /// Maps a stored AI name onto the identifier the game actually matches, or "" if the name
+        /// was a label that can never work and should be dropped.
+        /// </summary>
+        private static string MigrateAiName(string name)
+        {
+            if (RetiredAiNames.Contains(name)) return "";
+            return LegacyAiNames.TryGetValue(name, out var current) ? current : name;
+        }
+
         private readonly string _serverFolder;
         private readonly string _configPath;
         private readonly string _engineConfigPath;
@@ -234,98 +287,111 @@ namespace IsleServerLauncher.Services
                 _logger.Debug("Game.ini loaded successfully");
 
                 // Identity
-                config.ServerName = GetConfigValue(content, "ServerName") ?? "My Amazing Server";
-                config.MaxPlayers = GetConfigValue(content, "MaxPlayerCount") ?? "100";
-                config.ServerPassword = GetConfigValue(content, "ServerPassword")?.Replace("\"", "") ?? "";
+                config.ServerName = GetGameIniValue(content, "ServerName") ?? "My Amazing Server";
+                config.MaxPlayers = GetGameIniValue(content, "MaxPlayerCount") ?? "100";
+                config.ServerPassword = GetGameIniValue(content, "ServerPassword")?.Replace("\"", "") ?? "";
 
                 // Security
-                config.RconPassword = GetConfigValue(content, "RconPassword")?.Replace("\"", "") ?? "ChangeMe123";
-                config.RconPort = GetConfigValue(content, "RconPort") ?? "8888";
-                config.RconEnabled = GetBoolValue(content, "bRconEnabled", defaultValue: false);
-                config.Whitelist = GetBoolValue(content, "bServerWhitelist");
+                config.RconPassword = GetGameIniValue(content, "RconPassword")?.Replace("\"", "") ?? "ChangeMe123";
+                config.RconPort = GetGameIniValue(content, "RconPort") ?? "8888";
+                config.RconEnabled = GetGameIniBool(content, "bRconEnabled", defaultValue: false);
+                config.Whitelist = GetGameIniBool(content, "bServerWhitelist");
 
                 // Network
-                config.QueuePort = GetConfigValue(content, "QueuePort") ?? "10000";
-                config.QueueEnabled = GetBoolValue(content, "bQueueEnabled");
+                config.QueuePort = GetGameIniValue(content, "QueuePort") ?? "10000";
+                config.QueueEnabled = GetGameIniBool(content, "bQueueEnabled");
 
                 // Time
-                config.DayLength = GetConfigValue(content, "ServerDayLengthMinutes") ?? "45";
-                config.NightLength = GetConfigValue(content, "ServerNightLengthMinutes") ?? "20";
+                config.DayLength = GetGameIniValue(content, "ServerDayLengthMinutes") ?? "45";
+                config.NightLength = GetGameIniValue(content, "ServerNightLengthMinutes") ?? "20";
 
                 // Gameplay
-                config.GlobalChat = GetBoolValue(content, "bEnableGlobalChat") || GetBoolValue(content, "bServerGlobalChat");
-                config.Humans = GetBoolValue(content, "bEnableHumans");
-                config.Mutations = GetBoolValue(content, "bEnableMutations");
-                config.Migration = GetBoolValue(content, "bEnableMigration");
-                config.FallDamage = GetBoolValue(content, "bServerFallDamage");
-                config.GrowthMultiplier = GetConfigValue(content, "GrowthMultiplier") ?? "1";
-                config.CorpseDecay = GetConfigValue(content, "CorpseDecayMultiplier") ?? "1";
-                config.MigrationTime = GetConfigValue(content, "MaxMigrationTime") ?? "5400";
+                config.GlobalChat = GetGameIniBool(content, "bEnableGlobalChat") || GetGameIniBool(content, "bServerGlobalChat");
+                config.Humans = GetGameIniBool(content, "bEnableHumans");
+                config.Mutations = GetGameIniBool(content, "bEnableMutations");
+                config.Migration = GetGameIniBool(content, "bEnableMigration");
+                config.FallDamage = GetGameIniBool(content, "bServerFallDamage");
+                config.GrowthMultiplier = GetGameIniValue(content, "GrowthMultiplier") ?? "1";
+                config.CorpseDecay = GetGameIniValue(content, "CorpseDecayMultiplier") ?? "1";
+                config.MigrationTime = GetGameIniValue(content, "MaxMigrationTime") ?? "5400";
 
                 // AI & Environment
-                config.SpawnAI = GetBoolValue(content, "bSpawnAI");
-                config.SpawnPlants = GetBoolValue(content, "bSpawnPlants");
-                config.DynamicWeather = GetBoolValue(content, "bServerDynamicWeather");
-                config.AISpawnInterval = GetConfigValue(content, "AISpawnInterval") ?? "40";
-                config.AIDensity = GetConfigValue(content, "AIDensity") ?? "1";
-                config.DiscordInvite = GetConfigValue(content, "Discord") ?? "";
-                config.RegionSpawnCooldownTimeSeconds = GetConfigValue(content, "RegionSpawnCooldownTimeSeconds") ?? "30";
-                config.UseRegionSpawnCooldown = GetBoolValue(content, "bUseRegionSpawnCooldown");
-                config.UseRegionSpawning = GetBoolValue(content, "bUseRegionSpawning");
-                config.PlantSpawnMultiplier = GetConfigValue(content, "PlantSpawnMultiplier") ?? "1";
-                config.AllowRecordingReplay = GetBoolValue(content, "bAllowRecordingReplay", defaultValue: true);
-                config.EnableDiets = GetBoolValue(content, "bEnableDiets", defaultValue: true);
-                config.EnablePatrolZones = GetBoolValue(content, "bEnablePatrolZones", defaultValue: true);
-                config.MassMigrationTime = GetConfigValue(content, "MassMigrationTime") ?? "43200";
-                config.MassMigrationDisableTime = GetConfigValue(content, "MassMigrationDisableTime") ?? "7200";
-                config.EnableMassMigration = GetBoolValue(content, "bEnableMassMigration");
-                config.SpeciesMigrationTime = GetConfigValue(content, "SpeciesMigrationTime") ?? "10800";
-                config.MinWeatherVariationInterval = GetConfigValue(content, "MinWeatherVariationInterval") ?? "600";
-                config.MaxWeatherVariationInterval = GetConfigValue(content, "MaxWeatherVariationInterval") ?? "900";
-                config.QueueJoinTimeoutSeconds = GetConfigValue(content, "QueueJoinTimeoutSeconds") ?? "30";
-                config.QueueHeartbeatIntervalSeconds = GetConfigValue(content, "QueueHeartbeatIntervalSeconds") ?? "8";
-                config.QueueHeartbeatTimeoutSeconds = GetConfigValue(content, "QueueHeartbeatTimeoutSeconds") ?? "5";
-                config.QueueHeartbeatMaxMisses = GetConfigValue(content, "QueueHeartbeatMaxMisses") ?? "2";
+                config.SpawnAI = GetGameIniBool(content, "bSpawnAI");
+                config.SpawnPlants = GetGameIniBool(content, "bSpawnPlants");
+                config.DynamicWeather = GetGameIniBool(content, "bServerDynamicWeather");
+                config.AISpawnInterval = GetGameIniValue(content, "AISpawnInterval") ?? "40";
+                config.AIDensity = GetGameIniValue(content, "AIDensity") ?? "1";
+                config.DiscordInvite = GetGameIniValue(content, "Discord") ?? "";
+                config.RegionSpawnCooldownTimeSeconds = GetGameIniValue(content, "RegionSpawnCooldownTimeSeconds") ?? "30";
+                config.UseRegionSpawnCooldown = GetGameIniBool(content, "bUseRegionSpawnCooldown");
+                config.UseRegionSpawning = GetGameIniBool(content, "bUseRegionSpawning");
+                config.PlantSpawnMultiplier = GetGameIniValue(content, "PlantSpawnMultiplier") ?? "1";
+                config.AllowRecordingReplay = GetGameIniBool(content, "bAllowRecordingReplay", defaultValue: true);
+                config.EnableDiets = GetGameIniBool(content, "bEnableDiets", defaultValue: true);
+                config.EnablePatrolZones = GetGameIniBool(content, "bEnablePatrolZones", defaultValue: true);
+                config.MassMigrationTime = GetGameIniValue(content, "MassMigrationTime") ?? "43200";
+                config.MassMigrationDisableTime = GetGameIniValue(content, "MassMigrationDisableTime") ?? "7200";
+                config.EnableMassMigration = GetGameIniBool(content, "bEnableMassMigration");
+                config.SpeciesMigrationTime = GetGameIniValue(content, "SpeciesMigrationTime") ?? "10800";
+                config.MinWeatherVariationInterval = GetGameIniValue(content, "MinWeatherVariationInterval") ?? "600";
+                config.MaxWeatherVariationInterval = GetGameIniValue(content, "MaxWeatherVariationInterval") ?? "900";
+                config.QueueJoinTimeoutSeconds = GetGameIniValue(content, "QueueJoinTimeoutSeconds") ?? "30";
+                config.QueueHeartbeatIntervalSeconds = GetGameIniValue(content, "QueueHeartbeatIntervalSeconds") ?? "8";
+                config.QueueHeartbeatTimeoutSeconds = GetGameIniValue(content, "QueueHeartbeatTimeoutSeconds") ?? "5";
+                config.QueueHeartbeatMaxMisses = GetGameIniValue(content, "QueueHeartbeatMaxMisses") ?? "2";
 
-                var disallowedAiRaw = GetConfigValue(content, "DisallowedAIClasses");
-                if (!string.IsNullOrWhiteSpace(disallowedAiRaw))
+                // DisallowedAIClasses is a TArray<FString>, so it is one line per entry.
+                // Older launcher versions wrote a single comma-joined line, so split on
+                // commas too and existing selections survive the upgrade.
+                // Read only the sections the save path rewrites - the session section where it
+                // belongs, plus the state section older versions wrongly wrote it to.
+                var disallowed = SplitIniEntries(
+                        ReadIniValuesInSections(content, "DisallowedAIClasses", SessionSection, StateSection),
+                        AiClassEntry)
+                    .Recognised
+                    .Select(MigrateAiName)
+                    .Where(name => name.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var name in disallowed)
                 {
-                    var disallowed = disallowedAiRaw
-                        .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
-                        .Select(item => item.Trim())
-                        .Where(item => item.Length > 0);
+                    var option = config.DisallowedAIClasses.FirstOrDefault(ai =>
+                        ai.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
-                    foreach (var name in disallowed)
+                    if (option == null)
                     {
-                        var option = config.DisallowedAIClasses.FirstOrDefault(ai =>
-                            ai.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-                        if (option != null) option.IsEnabled = true;
+                        // Adopt AI classes outside the built-in list instead of dropping them.
+                        // The save path rewrites this key wholesale, so anything not carried
+                        // here would be deleted from Game.ini - the same trap that used to
+                        // eat hand-added AllowedClasses entries.
+                        option = new AiOption { Name = name };
+                        config.DisallowedAIClasses.Add(option);
+                        _logger.Info($"Discovered non-standard AI class '{name}' in Game.ini; preserving it.");
                     }
+
+                    option.IsEnabled = true;
                 }
                 
-                // Admin IDs
-                var adminMatches = Regex.Matches(content, @"AdminsSteamIDs=(\d+)");
-                foreach (Match m in adminMatches)
-                {
-                    config.AdminSteamIds.Add(m.Groups[1].Value);
-                }
+                // AdminsSteamIDs, WhitelistIDs, VIPs and AllowedClasses are all Config
+                // properties on ATIGameStateBase (verified in the Dumper-7 SDK), so the game
+                // reads them from that section and nowhere else. Scoping the read to it keeps
+                // the launcher honest - a copy in another section is dead weight the game
+                // ignores, and listing it would claim someone is an admin when they are not.
+                // It also keeps removal working: an entry shown in the UI is one the save,
+                // which only ever rewrites this section, can actually delete again.
+                config.AdminSteamIds = ReadIniIdList(content, "AdminsSteamIDs", StateSection);
                 _logger.Debug($"Loaded {config.AdminSteamIds.Count} admin Steam IDs");
 
-                // Whitelist IDs
-                var whitelistMatches = Regex.Matches(content, @"WhitelistIDs=(\d+)");
-                foreach (Match m in whitelistMatches)
-                {
-                    config.WhitelistIds.Add(m.Groups[1].Value);
-                }
+                config.WhitelistIds = ReadIniIdList(content, "WhitelistIDs", StateSection);
                 _logger.Debug($"Loaded {config.WhitelistIds.Count} whitelist IDs");
 
-                // VIP IDs
-                var vipMatches = Regex.Matches(content, @"VIPs=(\d+)");
-                foreach (Match m in vipMatches)
-                {
-                    config.VipIds.Add(m.Groups[1].Value);
-                }
+                config.VipIds = ReadIniIdList(content, "VIPs", StateSection);
                 _logger.Debug($"Loaded {config.VipIds.Count} VIP IDs");
+
+                WarnAboutIgnoredSectionEntries(content, "AdminsSteamIDs");
+                WarnAboutIgnoredSectionEntries(content, "WhitelistIDs");
+                WarnAboutIgnoredSectionEntries(content, "VIPs");
+                WarnAboutIgnoredSectionEntries(content, "AllowedClasses");
 
                 // Load dinosaurs from launcher settings first (priority)
                 bool dinosLoadedFromSettings = false;
@@ -452,6 +518,19 @@ namespace IsleServerLauncher.Services
                         MergeDiscoveredDinos(config, knownDinos.Split(','), "launcher settings");
                     }
 
+                    // Same for adopted AI classes, so unticking one doesn't make it vanish
+                    string? knownAi = GetConfigValue(settings, "KnownAi");
+                    if (!string.IsNullOrWhiteSpace(knownAi))
+                    {
+                        foreach (var raw in knownAi.Split(','))
+                        {
+                            string name = MigrateAiName(raw.Trim());
+                            if (name.Length == 0) continue;
+                            if (config.DisallowedAIClasses.Any(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
+                            config.DisallowedAIClasses.Add(new AiOption { Name = name });
+                        }
+                    }
+
                     string? enabledDinos = GetConfigValue(settings, "EnabledDinos");
                     if (enabledDinos != null)
                     {
@@ -494,10 +573,21 @@ namespace IsleServerLauncher.Services
                 // Load dinos from Game.ini only if not loaded from settings
                 if (!dinosLoadedFromSettings)
                 {
-                    if (content.Contains("AllowedClasses="))
+                    // Presence and parse result are separate questions. Keying off the parsed
+                    // count alone would treat a present-but-unparsable list (UE's "+Key=" append
+                    // form, quoted values) as "no data" and enable every species, wiping the
+                    // admin's restriction. Substring-matching "AllowedClasses=" is no good
+                    // either - it misses the spaced form.
+                    // Presence is a raw line count; the enabled set goes through the one parser,
+                    // so this path can never disagree with the discovery pass above about what
+                    // a line means.
+                    bool hasAllowedClasses =
+                        ReadIniValuesInSections(content, "AllowedClasses", StateSection).Count > 0;
+                    var allowed = ExtractAllowedClasses(content);
+
+                    if (hasAllowedClasses)
                     {
                         foreach (var dino in config.Dinosaurs) dino.IsEnabled = false;
-                        var allowed = ExtractAllowedClasses(content);
                         foreach (var name in allowed)
                         {
                             var item = config.Dinosaurs.FirstOrDefault(d =>
@@ -578,7 +668,7 @@ namespace IsleServerLauncher.Services
                     ? File.ReadAllLines(_configPath).ToList()
                     : new List<string>();
 
-                string section = "/Script/TheIsle.TIGameSession";
+                string section = SessionSection;
 
                 // Identity
                 UpdateIniValue(lines, section, "ServerName", config.ServerName);
@@ -603,41 +693,48 @@ namespace IsleServerLauncher.Services
                 UpdateIniValue(lines, section, "bEnableHumans", config.Humans.ToString().ToLower());
                 UpdateIniValue(lines, section, "bEnableMutations", config.Mutations.ToString().ToLower());
                 UpdateIniValue(lines, section, "bEnableGlobalChat", config.GlobalChat.ToString().ToLower());
+
+                // bServerGlobalChat is a legacy spelling the loader still ORs in, but no class in
+                // the SDK dump declares it, so the game ignores it. Left in place it would win
+                // that OR forever and Global Chat could never be turned off: the save wrote
+                // bEnableGlobalChat=false and the next load read the stale true. Its value has
+                // already been migrated into config.GlobalChat above, so drop it.
+                UpdateIniValue(lines, section, "bServerGlobalChat", null);
                 UpdateIniValue(lines, section, "bEnableMigration", config.Migration.ToString().ToLower());
                 UpdateIniValue(lines, section, "bServerFallDamage", config.FallDamage.ToString().ToLower());
-                UpdateIniValue(lines, section, "GrowthMultiplier", config.GrowthMultiplier);
-                UpdateIniValue(lines, section, "CorpseDecayMultiplier", config.CorpseDecay);
-                UpdateIniValue(lines, section, "ServerDayLengthMinutes", config.DayLength);
-                UpdateIniValue(lines, section, "ServerNightLengthMinutes", config.NightLength);
-                UpdateIniValue(lines, section, "MaxMigrationTime", config.MigrationTime);
+                UpdateIniValue(lines, section, "GrowthMultiplier", InputValidator.NormalizeNumberForConfig(config.GrowthMultiplier));
+                UpdateIniValue(lines, section, "CorpseDecayMultiplier", InputValidator.NormalizeNumberForConfig(config.CorpseDecay));
+                UpdateIniValue(lines, section, "ServerDayLengthMinutes", InputValidator.NormalizeNumberForConfig(config.DayLength));
+                UpdateIniValue(lines, section, "ServerNightLengthMinutes", InputValidator.NormalizeNumberForConfig(config.NightLength));
+                UpdateIniValue(lines, section, "MaxMigrationTime", InputValidator.NormalizeNumberForConfig(config.MigrationTime));
 
                 // AI & Environment
                 UpdateIniValue(lines, section, "bSpawnAI", config.SpawnAI.ToString().ToLower());
                 UpdateIniValue(lines, section, "bSpawnPlants", config.SpawnPlants.ToString().ToLower());
                 UpdateIniValue(lines, section, "bServerDynamicWeather", config.DynamicWeather.ToString().ToLower());
-                UpdateIniValue(lines, section, "AISpawnInterval", config.AISpawnInterval);
-                UpdateIniValue(lines, section, "AIDensity", config.AIDensity);
+                UpdateIniValue(lines, section, "AISpawnInterval", InputValidator.NormalizeNumberForConfig(config.AISpawnInterval));
+                UpdateIniValue(lines, section, "AIDensity", InputValidator.NormalizeNumberForConfig(config.AIDensity));
                 UpdateIniValue(lines, section, "Discord", string.IsNullOrWhiteSpace(config.DiscordInvite) ? null : config.DiscordInvite);
-                UpdateIniValue(lines, section, "RegionSpawnCooldownTimeSeconds", config.RegionSpawnCooldownTimeSeconds);
+                UpdateIniValue(lines, section, "RegionSpawnCooldownTimeSeconds", InputValidator.NormalizeNumberForConfig(config.RegionSpawnCooldownTimeSeconds));
                 UpdateIniValue(lines, section, "bUseRegionSpawnCooldown", config.UseRegionSpawnCooldown.ToString().ToLower());
                 UpdateIniValue(lines, section, "bUseRegionSpawning", config.UseRegionSpawning.ToString().ToLower());
-                UpdateIniValue(lines, section, "PlantSpawnMultiplier", config.PlantSpawnMultiplier);
+                UpdateIniValue(lines, section, "PlantSpawnMultiplier", InputValidator.NormalizeNumberForConfig(config.PlantSpawnMultiplier));
                 UpdateIniValue(lines, section, "bAllowRecordingReplay", config.AllowRecordingReplay.ToString().ToLower());
                 UpdateIniValue(lines, section, "bEnableDiets", config.EnableDiets.ToString().ToLower());
                 UpdateIniValue(lines, section, "bEnablePatrolZones", config.EnablePatrolZones.ToString().ToLower());
-                UpdateIniValue(lines, section, "MassMigrationTime", config.MassMigrationTime);
-                UpdateIniValue(lines, section, "MassMigrationDisableTime", config.MassMigrationDisableTime);
+                UpdateIniValue(lines, section, "MassMigrationTime", InputValidator.NormalizeNumberForConfig(config.MassMigrationTime));
+                UpdateIniValue(lines, section, "MassMigrationDisableTime", InputValidator.NormalizeNumberForConfig(config.MassMigrationDisableTime));
                 UpdateIniValue(lines, section, "bEnableMassMigration", config.EnableMassMigration.ToString().ToLower());
-                UpdateIniValue(lines, section, "SpeciesMigrationTime", config.SpeciesMigrationTime);
-                UpdateIniValue(lines, section, "MinWeatherVariationInterval", config.MinWeatherVariationInterval);
-                UpdateIniValue(lines, section, "MaxWeatherVariationInterval", config.MaxWeatherVariationInterval);
-                UpdateIniValue(lines, section, "QueueJoinTimeoutSeconds", config.QueueJoinTimeoutSeconds);
-                UpdateIniValue(lines, section, "QueueHeartbeatIntervalSeconds", config.QueueHeartbeatIntervalSeconds);
-                UpdateIniValue(lines, section, "QueueHeartbeatTimeoutSeconds", config.QueueHeartbeatTimeoutSeconds);
+                UpdateIniValue(lines, section, "SpeciesMigrationTime", InputValidator.NormalizeNumberForConfig(config.SpeciesMigrationTime));
+                UpdateIniValue(lines, section, "MinWeatherVariationInterval", InputValidator.NormalizeNumberForConfig(config.MinWeatherVariationInterval));
+                UpdateIniValue(lines, section, "MaxWeatherVariationInterval", InputValidator.NormalizeNumberForConfig(config.MaxWeatherVariationInterval));
+                UpdateIniValue(lines, section, "QueueJoinTimeoutSeconds", InputValidator.NormalizeNumberForConfig(config.QueueJoinTimeoutSeconds));
+                UpdateIniValue(lines, section, "QueueHeartbeatIntervalSeconds", InputValidator.NormalizeNumberForConfig(config.QueueHeartbeatIntervalSeconds));
+                UpdateIniValue(lines, section, "QueueHeartbeatTimeoutSeconds", InputValidator.NormalizeNumberForConfig(config.QueueHeartbeatTimeoutSeconds));
                 UpdateIniValue(lines, section, "QueueHeartbeatMaxMisses", config.QueueHeartbeatMaxMisses);
 
                 // Lists
-                string stateSection = "/Script/TheIsle.TIGameStateBase";
+                string stateSection = StateSection;
 
                 var adminList = config.AdminSteamIds
                     .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -659,16 +756,41 @@ namespace IsleServerLauncher.Services
                     .Select(d => $"AllowedClasses={d.Name}")
                     .ToList();
 
+                // Values the loader didn't recognise were never shown in the UI, so they aren't in
+                // the lists above - carry them over from the file being rewritten. Reading them
+                // back here rather than off the config object means no UI code path can drop
+                // them. Every line for the key is then replaced, which is what keeps entries the
+                // admin CAN see removable.
+                string existing = string.Join("\n", lines);
+                adminList.AddRange(PreservedEntries(existing, "AdminsSteamIDs", stateSection, SteamIdEntry));
+                whitelistList.AddRange(PreservedEntries(existing, "WhitelistIDs", stateSection, SteamIdEntry));
+                vipList.AddRange(PreservedEntries(existing, "VIPs", stateSection, SteamIdEntry));
+                dinoList.AddRange(PreservedEntries(existing, "AllowedClasses", stateSection, ClassNameEntry));
+
                 UpdateIniList(lines, stateSection, "AdminsSteamIDs", adminList);
                 UpdateIniList(lines, stateSection, "WhitelistIDs", whitelistList);
                 UpdateIniList(lines, stateSection, "VIPs", vipList);
                 UpdateIniList(lines, stateSection, "AllowedClasses", dinoList);
 
-                var disallowedAi = config.DisallowedAIClasses
+                // DisallowedAIClasses is a Config TArray<FString> on TIGameSession - not
+                // TIGameStateBase - so it belongs in the session section and must be written
+                // one line per entry, exactly like AllowedClasses above. Earlier versions
+                // wrote a single comma-joined line into the wrong section, which the game
+                // would have read as one nonsense entry (if it read it at all).
+                var disallowedAiList = config.DisallowedAIClasses
                     .Where(ai => ai.IsEnabled)
-                    .Select(ai => ai.Name)
+                    .Select(ai => $"DisallowedAIClasses={ai.Name}")
                     .ToList();
-                UpdateIniValue(lines, stateSection, "DisallowedAIClasses", string.Join(",", disallowedAi));
+                disallowedAiList.AddRange(
+                    PreservedEntries(existing, "DisallowedAIClasses", AiClassEntry, section, stateSection));
+
+                UpdateIniList(lines, section, "DisallowedAIClasses", disallowedAiList);
+
+                // Drop every misplaced legacy line so none can shadow the correct ones.
+                // UpdateIniValue(null) would only remove the first match, and the loader
+                // reads all DisallowedAIClasses lines, so leftovers would re-tick classes
+                // the user just unticked.
+                UpdateIniList(lines, stateSection, "DisallowedAIClasses", new List<string>());
 
                 File.WriteAllLines(_configPath, lines);
                 _logger.Debug("Game.ini updated successfully");
@@ -883,6 +1005,7 @@ namespace IsleServerLauncher.Services
                 // Every species the launcher knows about, enabled or not, so discovered
                 // ones stay in the list after being unticked
                 settings.AppendLine($"KnownDinos={string.Join(",", config.Dinosaurs.Select(d => d.Name))}");
+                settings.AppendLine($"KnownAi={string.Join(",", config.DisallowedAIClasses.Select(a => a.Name))}");
 
                 File.WriteAllText(_settingsPath, settings.ToString());
                 _logger.Debug("Launcher settings saved successfully");
@@ -928,7 +1051,7 @@ namespace IsleServerLauncher.Services
             int sectionIdx = -1;
             for (int i = 0; i < lines.Count; i++)
             {
-                if (lines[i].Trim().Equals($"[{section}]", StringComparison.OrdinalIgnoreCase))
+                if (IsSectionHeader(lines[i], section))
                 {
                     sectionIdx = i;
                     break;
@@ -945,56 +1068,95 @@ namespace IsleServerLauncher.Services
                 return;
             }
 
-            int keyIdx = -1;
-            int nextSectionIdx = lines.Count;
+            // A section can appear more than once and UE merges the blocks, so a scalar left
+            // behind in a later block would shadow the one written here and the setting would
+            // never stick. Collect every occurrence across all blocks of this section.
+            var keyIdxs = new List<int>();
+            int endOfFirstBlock = lines.Count;
+            bool inSection = false;
 
-            for (int i = sectionIdx + 1; i < lines.Count; i++)
+            for (int i = sectionIdx; i < lines.Count; i++)
             {
                 string line = lines[i].Trim();
-                if (line.StartsWith("[") && line.EndsWith("]"))
+
+                if (TryGetSectionName(line, out _))
                 {
-                    nextSectionIdx = i;
-                    break;
+                    inSection = IsSectionHeader(lines[i], section);
+                    if (!inSection && endOfFirstBlock == lines.Count && i > sectionIdx)
+                        endOfFirstBlock = i;
+                    continue;
                 }
 
-                if (line.StartsWith(key + "=", StringComparison.OrdinalIgnoreCase) ||
-                    line.StartsWith(key + " =", StringComparison.OrdinalIgnoreCase))
-                {
-                    keyIdx = i;
-                    break;
-                }
+                if (inSection && TryMatchIniKey(line, key, out _)) keyIdxs.Add(i);
+            }
+
+            // Collapse onto the LAST occurrence. A repeated assignment overwrites the earlier
+            // one, so the last is the value the server is actually running with; keeping any
+            // other would silently change the server's behaviour while tidying the file. The
+            // reader picks the last match for the same reason - the two must not disagree.
+            int keepIdx = keyIdxs.Count > 0 ? keyIdxs[keyIdxs.Count - 1] : -1;
+
+            if (keyIdxs.Count > 1)
+            {
+                _logger.Warning($"Game.ini defines '{key}' {keyIdxs.Count} times under " +
+                                $"[{section}]. Keeping the last value, which is the one the " +
+                                "server uses, and removing the earlier copies.");
+            }
+
+            for (int k = keyIdxs.Count - 2; k >= 0; k--)
+            {
+                lines.RemoveAt(keyIdxs[k]);
+                if (keyIdxs[k] < keepIdx) keepIdx--;
+                if (keyIdxs[k] < endOfFirstBlock) endOfFirstBlock--;
             }
 
             if (value == null)
             {
-                if (keyIdx != -1)
-                    lines.RemoveAt(keyIdx);
+                if (keepIdx != -1)
+                    lines.RemoveAt(keepIdx);
             }
             else
             {
-                if (keyIdx != -1)
-                    lines[keyIdx] = $"{key}={value}";
+                if (keepIdx != -1)
+                    lines[keepIdx] = $"{key}={value}";
                 else
-                    lines.Insert(nextSectionIdx, $"{key}={value}");
+                    lines.Insert(endOfFirstBlock, $"{key}={value}");
             }
         }
 
         /// <summary>
         /// Safely updates or replaces a list of INI values (like AllowedClasses)
         /// </summary>
-        private void UpdateIniList(List<string> lines, string section, string keyPrefix, List<string> newValues)
+        /// <remarks>
+        /// Every line for the key is replaced, so <paramref name="newValues"/> must already
+        /// include the entries the loader preserved verbatim as well as the ones the UI owns.
+        /// Skipping lines here instead would make an entry shown in the UI impossible to delete.
+        /// </remarks>
+        private void UpdateIniList(List<string> lines, string section, string keyPrefix,
+                                   List<string> newValues)
         {
-            int sectionIdx = -1;
+            // A section can appear more than once; UE merges the blocks and so does the reader.
+            // Purging only the first block would leave entries the loader still sees, so a
+            // deleted admin ID or unticked species would quietly come back on the next load.
+            int firstSectionIdx = -1;
+            var staleKeyLines = new List<int>();
+            bool inSection = false;
+
             for (int i = 0; i < lines.Count; i++)
             {
-                if (lines[i].Trim().Equals($"[{section}]", StringComparison.OrdinalIgnoreCase))
+                string trimmed = lines[i].Trim();
+
+                if (TryGetSectionName(trimmed, out _))
                 {
-                    sectionIdx = i;
-                    break;
+                    inSection = IsSectionHeader(lines[i], section);
+                    if (inSection && firstSectionIdx == -1) firstSectionIdx = i;
+                    continue;
                 }
+
+                if (inSection && TryMatchIniKey(trimmed, keyPrefix, out _)) staleKeyLines.Add(i);
             }
 
-            if (sectionIdx == -1)
+            if (firstSectionIdx == -1)
             {
                 if (newValues.Count == 0) return;
                 if (lines.Count > 0 && !string.IsNullOrWhiteSpace(lines.Last()))
@@ -1004,38 +1166,182 @@ namespace IsleServerLauncher.Services
                 return;
             }
 
-            int nextSectionIdx = lines.Count;
-            for (int i = sectionIdx + 1; i < lines.Count; i++)
+            // Everything is rewritten into the first block, so find where that block ends.
+            int insertAt = lines.Count;
+            for (int i = firstSectionIdx + 1; i < lines.Count; i++)
             {
-                string line = lines[i].Trim();
-                if (line.StartsWith("[") && line.EndsWith("]"))
+                if (TryGetSectionName(lines[i], out _))
                 {
-                    nextSectionIdx = i;
+                    insertAt = i;
                     break;
                 }
             }
 
-            // Remove existing entries
-            for (int i = nextSectionIdx - 1; i > sectionIdx; i--)
+            for (int k = staleKeyLines.Count - 1; k >= 0; k--)
             {
-                if (lines[i].Trim().StartsWith(keyPrefix + "=", StringComparison.OrdinalIgnoreCase))
-                {
-                    lines.RemoveAt(i);
-                    nextSectionIdx--;
-                }
+                lines.RemoveAt(staleKeyLines[k]);
+                if (staleKeyLines[k] < insertAt) insertAt--;
             }
 
-            // Insert new values
-            lines.InsertRange(nextSectionIdx, newValues);
+            lines.InsertRange(insertAt, newValues);
         }
 
         /// <summary>
-        /// Reads every AllowedClasses value out of Game.ini, in file order.
+        /// Reads the AllowedClasses entries the game actually honours, in file order - that is,
+        /// only those in the section the property is declared on and the save path rewrites.
         /// </summary>
         private static List<string> ExtractAllowedClasses(string content)
         {
-            return Regex.Matches(content, $@"^\s*AllowedClasses=({InputValidator.PlayableClassNamePattern})", RegexOptions.Multiline)
-                .Select(m => m.Groups[1].Value)
+            return SplitIniEntries(ReadIniValuesInSections(content, "AllowedClasses", StateSection),
+                                   ClassNameEntry).Recognised;
+        }
+
+        /// <summary>
+        /// Returns the leading run of valid characters, or null if the value doesn't start with
+        /// one. Used to repair a trailing-junk value rather than discard it.
+        /// </summary>
+        /// <remarks>
+        /// Discarding is not a safe default here: the save path's removal predicate matches the
+        /// whole line regardless, so an entry this rejects is deleted from Game.ini without ever
+        /// being shown - losing an admin's access or a species silently. Salvaging the prefix
+        /// keeps the round trip lossless and rewrites the line in clean form.
+        /// </remarks>
+        private static string? TakeLeadingToken(string value, Regex leading)
+        {
+            var match = leading.Match(value);
+            return match.Success ? match.Value : null;
+        }
+
+        /// <summary>
+        /// Logs a warning when a key appears outside the section its property is declared on.
+        /// </summary>
+        /// <remarks>
+        /// The game ignores those lines, so the launcher deliberately does not show them, move
+        /// them or delete them - moving one would turn a server that allows everything into a
+        /// restricted one on upgrade, and deleting it would throw away an admin's list. A log
+        /// line is enough to explain why an entry the admin can see in the file isn't in the UI.
+        /// </remarks>
+        private void WarnAboutIgnoredSectionEntries(string content, string key)
+        {
+            string? currentSection = null;
+
+            foreach (var rawLine in content.Split('\n'))
+            {
+                string line = rawLine.Trim();
+
+                if (TryGetSectionName(line, out string header))
+                {
+                    currentSection = header;
+                    continue;
+                }
+
+                if (currentSection == null) continue;
+                if (currentSection.Equals(StateSection, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!TryMatchIniKey(line, key, out _)) continue;
+
+                _logger.Warning($"Game.ini has '{key}' under [{currentSection}], but the game only " +
+                                $"reads it from [{StateSection}]. That line is ignored by the server " +
+                                "and is left untouched by the launcher.");
+            }
+        }
+
+        /// <summary>
+        /// True if the line is the header for the given section. Readers and writers must use
+        /// this one rule: if the reader recognises a header the writer doesn't, the save can't
+        /// find the section, appends a duplicate at end of file and leaves the originals in
+        /// place - so unticking a species or deleting an admin appears to work and then comes
+        /// back on the next load.
+        /// </summary>
+        private static bool IsSectionHeader(string line, string section) =>
+            TryGetSectionName(line, out string name) &&
+            name.Equals(section, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Extracts the section name from a header line, or false if the line isn't one.
+        /// </summary>
+        /// <remarks>
+        /// Only the bracketed part counts; UE ignores whatever follows, so
+        /// "[/Script/TheIsle.TIGameStateBase] ; my admins" is still that section. Requiring the
+        /// line to end in "]" hid such a section from the readers while the server still honoured
+        /// it - the UI showed no admins at all and the save appended a second header.
+        /// </remarks>
+        private static bool TryGetSectionName(string line, out string name)
+        {
+            name = "";
+
+            string trimmed = line.Trim();
+            if (!trimmed.StartsWith("[")) return false;
+
+            int close = trimmed.IndexOf(']');
+            if (close < 1) return false;
+
+            name = trimmed.Substring(1, close - 1).Trim();
+            return name.Length > 0;
+        }
+
+        /// <summary>
+        /// Splits raw ini list values into the entries the game can act on and the ones it
+        /// can't, accepting every form the writer also matches: quoted, parenthesised and
+        /// comma-joined.
+        /// </summary>
+        /// <remarks>
+        /// This is the rule that keeps two promises at once. Everything in <c>Recognised</c> is
+        /// shown in the UI and rewritten from it, so it can always be removed. Everything in
+        /// <c>Preserved</c> is written back verbatim, so a value the launcher doesn't understand
+        /// - a legacy "STEAM_0:1:5", an asset path, a hand-written note - survives untouched
+        /// rather than being deleted for being unreadable. Neither list can silently lose data.
+        /// </remarks>
+        private static (List<string> Recognised, List<string> Preserved) SplitIniEntries(
+            IEnumerable<string> rawValues, Regex entryPattern)
+        {
+            var recognised = new List<string>();
+            var preserved = new List<string>();
+
+            foreach (var value in rawValues)
+            {
+                foreach (var part in value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    // Wrapper characters are stripped to recognise the value, but what gets
+                    // preserved is the original text - trimming first would write back a
+                    // "Deer (herbivore" that has lost its closing bracket.
+                    string original = part.Trim();
+                    string entry = original.Trim('(', ')', '"').Trim();
+                    if (entry.Length == 0) continue;
+
+                    if (entryPattern.IsMatch(entry)) recognised.Add(entry);
+                    else preserved.Add(original);
+                }
+            }
+
+            return (recognised, preserved);
+        }
+
+        /// <summary>
+        /// The entries for a key that the loader could not represent, formatted as ini lines so
+        /// the save can put them back exactly as they were.
+        /// </summary>
+        private static List<string> PreservedEntries(string content, string key, Regex entryPattern,
+                                                     params string[] sections)
+        {
+            return SplitIniEntries(ReadIniValuesInSections(content, key, sections), entryPattern)
+                .Preserved
+                .Select(value => $"{key}={value}")
+                .ToList();
+        }
+
+        private static List<string> PreservedEntries(string content, string key, string section,
+                                                     Regex entryPattern) =>
+            PreservedEntries(content, key, entryPattern, section);
+
+        /// <summary>
+        /// Reads a Steam ID list from the one section the game reads it from, keeping only
+        /// well-formed numeric IDs and collapsing repeats.
+        /// </summary>
+        private static List<string> ReadIniIdList(string content, string key, string section)
+        {
+            return SplitIniEntries(ReadIniValuesInSections(content, key, section), SteamIdEntry)
+                .Recognised
+                .Distinct(StringComparer.Ordinal)
                 .ToList();
         }
 
@@ -1056,19 +1362,131 @@ namespace IsleServerLauncher.Services
             }
         }
 
-        private string? GetConfigValue(string content, string key)
+        /// <summary>
+        /// Matches "Key=value" and the spaced "Key = value" form that UpdateIniValue also
+        /// tolerates. Reader and writer must agree on this, or a spaced line is invisible to
+        /// the loader yet survives the rewrite and shadows the correct entry.
+        /// </summary>
+        private static bool TryMatchIniKey(string trimmedLine, string key, out string value)
         {
-            var match = Regex.Match(
-                content,
-                $@"^{key}=""?([^""\r\n]*)""?",
-                RegexOptions.IgnoreCase | RegexOptions.Multiline);
+            value = "";
 
-            return match.Success ? match.Groups[1].Value.Trim() : null;
+            // Inside a single ini, UE's "+Key=" append form means the same as "Key=" for the
+            // repeated list keys this helper serves, and their readers accept it, so the writer
+            // must be able to replace those lines too - otherwise an entry loads into the UI,
+            // survives the rewrite and gets duplicated. Scalar keys go through GetConfigValue /
+            // UpdateIniValue instead, which don't take a prefix; "+" is meaningless there.
+            // "-", "!" and "." carry different semantics and are deliberately left untouched.
+            if (trimmedLine.StartsWith("+")) trimmedLine = trimmedLine.Substring(1).TrimStart();
+
+            if (!trimmedLine.StartsWith(key, StringComparison.OrdinalIgnoreCase)) return false;
+
+            int i = key.Length;
+            while (i < trimmedLine.Length && (trimmedLine[i] == ' ' || trimmedLine[i] == '\t')) i++;
+            if (i >= trimmedLine.Length || trimmedLine[i] != '=') return false;
+
+            value = trimmedLine.Substring(i + 1).Trim();
+            return true;
+        }
+
+        /// <summary>
+        /// Reads every value of a repeated key, but only from the sections given. Scanning the
+        /// whole file would pick up occurrences the save path never rewrites, so unticking
+        /// such an entry would appear to work and then come back on the next load.
+        /// </summary>
+        private static List<string> ReadIniValuesInSections(string content, string key, params string[] sections)
+        {
+            var wanted = new HashSet<string>(sections, StringComparer.OrdinalIgnoreCase);
+            var results = new List<string>();
+            string? currentSection = null;
+
+            foreach (var rawLine in content.Split('\n'))
+            {
+                string line = rawLine.Trim();
+                if (TryGetSectionName(line, out string header))
+                {
+                    currentSection = header;
+                    continue;
+                }
+
+                if (currentSection == null || !wanted.Contains(currentSection)) continue;
+                if (!TryMatchIniKey(line, key, out string value)) continue;
+
+                results.Add(value);
+            }
+
+            return results;
+        }
+
+        /// <summary>
+        /// Reads a single-valued key, accepting the same line shapes UpdateIniValue writes and
+        /// matches: leading indent, and spaces or tabs around the "=".
+        /// </summary>
+        /// <remarks>
+        /// This reader used to demand the key at column zero with "=" immediately after it,
+        /// while the writer matched "Key =" too. A spaced "AIDensity = 3" therefore read as
+        /// absent, fell back to the default, and was rewritten as "AIDensity=1" - silently
+        /// resetting the operator's value on the next save.
+        /// </remarks>
+        private string? GetConfigValue(string content, string key, string? section = null)
+        {
+            string? currentSection = null;
+            string? lastMatch = null;
+
+            foreach (var rawLine in content.Split('\n'))
+            {
+                string line = rawLine.Trim();
+
+                if (TryGetSectionName(line, out string header))
+                {
+                    currentSection = header;
+                    continue;
+                }
+
+                if (section != null &&
+                    !string.Equals(currentSection, section, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!TryMatchIniKey(line, key, out string value)) continue;
+
+                value = value.Trim();
+
+                // Strip one matched pair of wrapping quotes, leaving any inside the value alone.
+                if (value.Length >= 2 && value.StartsWith("\"") && value.EndsWith("\""))
+                    value = value.Substring(1, value.Length - 2);
+
+                // Keep looking: a later assignment overwrites an earlier one, so the last match
+                // is the value in force. UpdateIniValue collapses duplicates onto the same one.
+                lastMatch = value.Trim();
+            }
+
+            return lastMatch;
         }
 
         private bool GetBoolValue(string content, string key, bool defaultValue = false)
         {
             var value = GetConfigValue(content, key);
+            if (value == null) return defaultValue;
+            return value.ToLower() == "true";
+        }
+
+        /// <summary>
+        /// Reads a Game.ini scalar from the section the game reads it from and the save path
+        /// writes it to. Every scalar the launcher manages lives on ATIGameSession.
+        /// </summary>
+        /// <remarks>
+        /// Scanning the whole file instead would let a stray copy in another section shadow the
+        /// real value: the loader would show the stray, the save would rewrite the real one, and
+        /// the setting would appear to revert on every restart.
+        /// </remarks>
+        private string? GetGameIniValue(string content, string key) =>
+            GetConfigValue(content, key, SessionSection);
+
+        private bool GetGameIniBool(string content, string key, bool defaultValue = false)
+        {
+            var value = GetGameIniValue(content, key);
             if (value == null) return defaultValue;
             return value.ToLower() == "true";
         }
