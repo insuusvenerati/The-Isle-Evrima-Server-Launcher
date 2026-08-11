@@ -24,10 +24,19 @@ namespace IsleOverlay
         private readonly GameWindowTracker _tracker = new();
         private readonly OverlayConfigService _configService = new();
         private readonly MapWindow _mapWindow = new();
-        private readonly ShortcutsWindow _shortcutsWindow = new();
+
+        // Passive corner panels. Built once the config is loaded, since their
+        // query strings carry values from it - see BuildPanels.
+        private PanelWindow? _shortcutsWindow;
+        private PanelWindow? _readoutsWindow;
+        private IEnumerable<PanelWindow> Panels =>
+            new[] { _shortcutsWindow, _readoutsWindow }.Where(w => w != null)!;
         private GlobalHotkeyService? _hotkeys;
         private TrayIconService? _tray;
         private OverlayConfiguration _config = new();
+
+        /// <summary>Last rect the tracker reported, for windows created after it started.</summary>
+        private Rect? _lastGameRect;
 
         private bool _interactive;
         private bool _fullscreenMap;
@@ -53,7 +62,7 @@ namespace IsleOverlay
                 _hotkeys?.Dispose();
                 _tray?.Dispose();
                 _mapWindow.Close();
-                _shortcutsWindow.Close();
+                foreach (PanelWindow panel in Panels) panel.Close();
                 // MapWindow is a second top-level window, so WPF's default
                 // OnLastWindowClose shutdown mode would keep the process
                 // alive if it outlived this one. Being explicit also covers
@@ -110,7 +119,16 @@ namespace IsleOverlay
 
             await EnsureContentLoadedAsync(environment);
             await _mapWindow.InitializeAsync(_config, environment);
-            await _shortcutsWindow.InitializeAsync(_config, environment);
+
+            BuildPanels();
+            foreach (PanelWindow panel in Panels)
+            {
+                // Seeded with the tracker's last rect before loading: these
+                // windows did not exist when it first fired, and it only
+                // fires again when the game window actually changes.
+                if (_lastGameRect is Rect rect) panel.UpdateGameRect(rect);
+                await panel.InitializeAsync(_config, environment);
+            }
 
             // MapWindow.InitializeAsync has to Show() to get its WebView2 to
             // render, but the tracker may already have decided both windows
@@ -125,6 +143,25 @@ namespace IsleOverlay
             // blank windows over the game) behind the dialog until it's
             // dismissed.
             ReportHotkeyFailures(failedHotkeys);
+        }
+
+        /// <summary>
+        /// Creates the passive corner panels. Each is the same PanelWindow
+        /// differing only by query string, since the page decides what it
+        /// draws and where; the config values they need are passed through
+        /// rather than restated in the page.
+        /// </summary>
+        private void BuildPanels()
+        {
+            _shortcutsWindow = new PanelWindow(
+                "panel=shortcuts"
+                + $"&hud={Uri.EscapeDataString(_config.ToggleHudHotkey)}"
+                + $"&interactive={Uri.EscapeDataString(_config.ToggleInteractiveHotkey)}"
+                + $"&map={Uri.EscapeDataString(_config.ToggleFullscreenMapHotkey)}"
+                + $"&exit={Uri.EscapeDataString(_config.ExitHotkey)}");
+
+            _readoutsWindow = new PanelWindow(
+                $"panel=readouts&right={_config.ReadoutRightPx}&bottom={_config.ReadoutBottomPx}");
         }
 
         /// <summary>Returns the bindings that could not be registered, for <see cref="ReportHotkeyFailures"/>.</summary>
@@ -254,8 +291,16 @@ namespace IsleOverlay
             Width = gameRect.Width;
             Height = gameRect.Height;
 
+            // Cached because the tracker only fires on *change*. The panels
+            // are built after it starts, so if the game window happens not to
+            // move again they would otherwise never learn the rect at all and
+            // would sit at their constructor default - which is exactly what
+            // happened: HUD and map filled the screen while both corner
+            // panels anchored themselves inside a stale 480x480 box.
+            _lastGameRect = gameRect;
+
             _mapWindow.UpdateGameRect(gameRect);
-            _shortcutsWindow.UpdateGameRect(gameRect);
+            foreach (PanelWindow panel in Panels) panel.UpdateGameRect(gameRect);
         }
 
         private void OnGameForegroundChanged(bool isForeground)
@@ -279,7 +324,7 @@ namespace IsleOverlay
 
             Visibility = visibility;
             _mapWindow.Visibility = visibility;
-            _shortcutsWindow.Visibility = visibility;
+            foreach (PanelWindow panel in Panels) panel.Visibility = visibility;
         }
 
         private void ToggleHudVisibility()
@@ -325,7 +370,7 @@ namespace IsleOverlay
             _mapWindow.SetInteractive(interactive);
             // Informational only - it never becomes clickable (see its class
             // comment), it just labels the current mode.
-            _shortcutsWindow.PostMessage(interactive ? "interactive-on" : "interactive-off");
+            foreach (PanelWindow panel in Panels) panel.PostMessage(interactive ? "interactive-on" : "interactive-off");
         }
     }
 }

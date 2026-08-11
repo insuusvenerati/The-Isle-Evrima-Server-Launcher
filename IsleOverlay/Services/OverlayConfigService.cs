@@ -42,6 +42,21 @@ namespace IsleOverlay.Services
         /// reaching for the mouse to find a tray icon is the wrong move then.
         /// </summary>
         public string ExitHotkey { get; set; } = "Ctrl+Alt+Q";
+
+        /// <summary>
+        /// Where the bottom-right stat readouts sit, as a margin in pixels
+        /// from the right and bottom edges of the game window.
+        ///
+        /// Configurable rather than fixed because the thing they sit beside -
+        /// the game's own icon cluster - is drawn by the client at a position
+        /// that moves with resolution and UI scale. We are anchoring to a
+        /// corner and approximating, not reading where the game put its HUD,
+        /// so the defaults below are a starting point to nudge rather than a
+        /// figure that is right everywhere. See docs/reference/evrima-api.md
+        /// on what a server-side mod cannot reach.
+        /// </summary>
+        public int ReadoutRightPx { get; set; } = 24;
+        public int ReadoutBottomPx { get; set; } = 240;
     }
 
     public class OverlayConfigService
@@ -88,6 +103,8 @@ namespace IsleOverlay.Services
             config.ToggleInteractiveHotkey = GetValue(content, "ToggleInteractiveHotkey") ?? "Ctrl+Alt+I";
             config.ToggleFullscreenMapHotkey = GetValue(content, "ToggleFullscreenMapHotkey") ?? "Ctrl+Alt+M";
             config.ExitHotkey = GetValue(content, "ExitHotkey") ?? "Ctrl+Alt+Q";
+            config.ReadoutRightPx = GetInt(content, "ReadoutRightPx", 24);
+            config.ReadoutBottomPx = GetInt(content, "ReadoutBottomPx", 240);
             return config;
         }
 
@@ -103,6 +120,8 @@ namespace IsleOverlay.Services
                 $"ToggleInteractiveHotkey={config.ToggleInteractiveHotkey}",
                 $"ToggleFullscreenMapHotkey={config.ToggleFullscreenMapHotkey}",
                 $"ExitHotkey={config.ExitHotkey}",
+                $"ReadoutRightPx={config.ReadoutRightPx}",
+                $"ReadoutBottomPx={config.ReadoutBottomPx}",
             };
             File.WriteAllLines(_settingsPath, lines);
         }
@@ -111,6 +130,16 @@ namespace IsleOverlay.Services
         {
             var match = Regex.Match(content, $@"^{key}=""?([^""\r\n]*)""?", RegexOptions.IgnoreCase | RegexOptions.Multiline);
             return match.Success ? match.Groups[1].Value.Trim() : null;
+        }
+
+        /// <summary>
+        /// Falls back to the default for a missing *or* unparseable value.
+        /// These are hand-edited (there is no settings UI), so a typo should
+        /// cost you that one setting rather than throw during startup.
+        /// </summary>
+        private static int GetInt(string content, string key, int fallback)
+        {
+            return int.TryParse(GetValue(content, key), out int value) ? value : fallback;
         }
     }
 }
