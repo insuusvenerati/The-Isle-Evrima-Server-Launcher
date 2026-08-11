@@ -90,6 +90,11 @@ namespace IsleServerLauncher
                 // otherwise silently wipe out a token a future session generated.
                 config.IsleWebControlRepoPath = txtWebControlRepoPath.Text?.Trim() ?? "";
                 config.WebControlAdminToken = _webControlAdminToken;
+                // Textbox is the source of truth here (same as the repo path
+                // above); the field mirrors it so a Start Backend that happens
+                // before the next config load still passes the current value.
+                _webControlAdminSteamIds = txtWebControlAdminSteamIds.Text?.Trim() ?? "";
+                config.WebControlAdminSteamIds = _webControlAdminSteamIds;
                 config.WebControlPort = _webControlPort;
                 config.WebControlAutoStartWithServer = _webControlAutoStart;
                 _isleWebControlService.RepoPath = config.IsleWebControlRepoPath;

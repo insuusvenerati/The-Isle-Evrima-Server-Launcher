@@ -39,6 +39,7 @@ namespace IsleServerLauncher
         // cached here on load and round-tripped on save so SaveSettings doesn't
         // wipe them out. See MainWindow.Handlers.Configuration.cs.
         private string _webControlAdminToken = "";
+        private string _webControlAdminSteamIds = "";
         private int _webControlPort = 8787;
         private bool _webControlAutoStart = false;
         private System.Windows.Threading.DispatcherTimer? _nextRestartUpdateTimer;
@@ -568,6 +569,8 @@ namespace IsleServerLauncher
                 txtWebControlRepoPath.Text = config.IsleWebControlRepoPath;
                 _isleWebControlService.RepoPath = config.IsleWebControlRepoPath;
                 _webControlAdminToken = config.WebControlAdminToken;
+                _webControlAdminSteamIds = config.WebControlAdminSteamIds;
+                txtWebControlAdminSteamIds.Text = config.WebControlAdminSteamIds;
                 _webControlPort = config.WebControlPort;
                 _webControlAutoStart = config.WebControlAutoStartWithServer;
                 chkWebControlAutoStart.IsChecked = _webControlAutoStart;

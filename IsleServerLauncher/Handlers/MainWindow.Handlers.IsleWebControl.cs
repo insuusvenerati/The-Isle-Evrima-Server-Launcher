@@ -221,7 +221,7 @@ namespace IsleServerLauncher
             AppendWebControlLog("Starting backend...");
             try
             {
-                var result = await _isleWebControlService.StartBackendAsync(_webControlPort, _webControlAdminToken);
+                var result = await _isleWebControlService.StartBackendAsync(_webControlPort, _webControlAdminToken, _webControlAdminSteamIds);
                 AppendWebControlLog(result.Output);
                 if (!result.Success)
                 {
@@ -283,7 +283,7 @@ namespace IsleServerLauncher
                     _webControlAdminToken = IsleWebControlService.GenerateAdminToken();
                     SaveSettings(silent: true);
                 }
-                var result = await _isleWebControlService.StartBackendAsync(_webControlPort, _webControlAdminToken);
+                var result = await _isleWebControlService.StartBackendAsync(_webControlPort, _webControlAdminToken, _webControlAdminSteamIds);
                 AppendWebControlLog(result.Output);
                 RefreshWebControlStatus();
             });

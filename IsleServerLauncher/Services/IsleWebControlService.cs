@@ -223,7 +223,13 @@ namespace IsleServerLauncher.Services
         /// background process (see Phase C plan). Builds once first if
         /// dist/index.js doesn't exist yet.
         /// </summary>
-        public async Task<DeployActionResult> StartBackendAsync(int port, string adminToken)
+        /// <param name="adminSteamIds">
+        /// Comma-separated SteamID64s the backend promotes to admin on Steam
+        /// sign-in (its ADMIN_STEAM_IDS). Optional, but with none set the first
+        /// account to sign in is an ordinary player and nobody can reach the
+        /// dashboard or hand out roles.
+        /// </param>
+        public async Task<DeployActionResult> StartBackendAsync(int port, string adminToken, string adminSteamIds = "")
         {
             if (IsBackendRunning)
             {
@@ -287,6 +293,13 @@ namespace IsleServerLauncher.Services
                 psi.Environment["ADMIN_TOKEN"] = adminToken;
                 psi.Environment["PORT"] = port.ToString();
                 psi.Environment["ISLE_SAVED_DIR"] = ModSavedDir;
+                // Only set when configured: the backend treats empty and unset
+                // alike, but leaving it out entirely keeps its own startup
+                // warning about no admins being configured meaningful.
+                if (!string.IsNullOrWhiteSpace(adminSteamIds))
+                {
+                    psi.Environment["ADMIN_STEAM_IDS"] = adminSteamIds.Trim();
+                }
 
                 var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
 
