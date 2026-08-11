@@ -117,6 +117,20 @@ namespace IsleOverlay
                 return;
             }
 
+            // Must be visible while its WebView2 is created, or the control
+            // never establishes a rendering surface and the window shows the
+            // WPF default white forever - the document loads and its JS runs
+            // (it even reports its size back), so the only symptom is a blank
+            // white box over the game.
+            //
+            // MapWindow and PanelWindow always got this right by accident:
+            // both Show() as the first line of their own initialisers. This
+            // window doesn't, and the tracker will already have hidden it if
+            // the game isn't the foreground window when the overlay starts.
+            // UpdateVisibility below puts it back under the tracker's control
+            // once every WebView2 exists.
+            Visibility = Visibility.Visible;
+
             await EnsureContentLoadedAsync(environment);
             await _mapWindow.InitializeAsync(_config, environment);
 
