@@ -1,5 +1,6 @@
 using System.Windows;
 using IsleOverlay.Services;
+using Microsoft.Web.WebView2.Core;
 
 namespace IsleOverlay
 {
@@ -72,7 +73,12 @@ namespace IsleOverlay
             SourceInitialized += (_, _) => ClickThroughService.ApplyNoActivate(this);
         }
 
-        public async Task InitializeAsync(OverlayConfiguration config)
+        /// <param name="environment">
+        /// Shared with MainWindow's own WebView2 - both controls must come
+        /// from one environment because they share a user data folder. See
+        /// MainWindow.OnLoaded for what went wrong when they didn't.
+        /// </param>
+        public async Task InitializeAsync(OverlayConfiguration config, CoreWebView2Environment environment)
         {
             Show();
 
@@ -81,11 +87,15 @@ namespace IsleOverlay
 
             try
             {
-                await webMap.EnsureCoreWebView2Async(null);
+                await webMap.EnsureCoreWebView2Async(environment);
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"IsleOverlay: MapWindow WebView2 unavailable: {ex.Message}");
+                MessageBox.Show(
+                    "The overlay's map window could not start its web view.\n\n" + ex.Message,
+                    "IsleOverlay",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
                 return;
             }
 

@@ -118,6 +118,11 @@ namespace IsleServerLauncher.Services
         // IsleWebControl (UE4SS stats/control mod + companion web app)
         public string IsleWebControlRepoPath { get; set; } = @"C:\Code\the-isle-mod";
         public string WebControlAdminToken { get; set; } = "";
+        // Comma-separated SteamID64s promoted to admin on Steam sign-in. Without
+        // at least one, the first account to sign in is an ordinary player and
+        // nobody can reach the dashboard or manage roles. Re-applied on every
+        // login, so adding an ID later works - it isn't first-run-only.
+        public string WebControlAdminSteamIds { get; set; } = "";
         public int WebControlPort { get; set; } = 8787;
         public bool WebControlAutoStartWithServer { get; set; } = false;
 
@@ -445,6 +450,7 @@ namespace IsleServerLauncher.Services
                     // IsleWebControl
                     config.IsleWebControlRepoPath = GetConfigValue(settings, "IsleWebControlRepoPath") ?? @"C:\Code\the-isle-mod";
                     config.WebControlAdminToken = GetConfigValue(settings, "WebControlAdminToken") ?? "";
+                    config.WebControlAdminSteamIds = GetConfigValue(settings, "WebControlAdminSteamIds") ?? "";
                     config.WebControlPort = int.TryParse(GetConfigValue(settings, "WebControlPort") ?? "8787", out int webPort) ? webPort : 8787;
                     config.WebControlAutoStartWithServer = GetBoolValue(settings, "WebControlAutoStartWithServer");
 
@@ -939,6 +945,7 @@ namespace IsleServerLauncher.Services
                 // IsleWebControl
                 settings.AppendLine($"IsleWebControlRepoPath={config.IsleWebControlRepoPath}");
                 settings.AppendLine($"WebControlAdminToken={config.WebControlAdminToken}");
+                settings.AppendLine($"WebControlAdminSteamIds={config.WebControlAdminSteamIds}");
                 settings.AppendLine($"WebControlPort={config.WebControlPort}");
                 settings.AppendLine($"WebControlAutoStartWithServer={config.WebControlAutoStartWithServer.ToString().ToLower()}");
 

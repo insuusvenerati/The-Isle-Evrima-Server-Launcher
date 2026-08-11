@@ -76,6 +76,7 @@ namespace IsleServerLauncher.Services
 
         private string DeployScriptsDir => Path.Combine(RepoPath, "deploy");
         private string WebServerDir => Path.Combine(RepoPath, "web", "server");
+        private string WebFrontendDir => Path.Combine(RepoPath, "web", "frontend");
         private string ModRuntimeRoot => Path.Combine(_serverFolder, "TheIsle", "Binaries", "Win64", "ue4ss", "Mods", "IsleWebControl");
         private string ModSavedDir => Path.Combine(ModRuntimeRoot, "Saved");
 
@@ -214,16 +215,73 @@ namespace IsleServerLauncher.Services
         /// <summary>Random bearer token - not cryptographically special, just needs to be unguessable on a local box.</summary>
         public static string GenerateAdminToken() => Guid.NewGuid().ToString("N");
 
-        private bool IsBackendBuilt => File.Exists(Path.Combine(WebServerDir, "dist", "index.js"));
+        /// <summary>
+        /// Whether a package's build output is missing or older than its
+        /// sources.
+        ///
+        /// This used to be a bare File.Exists on dist/index.js, which meant a
+        /// dist built from *any* revision counted as built. Pulling changes
+        /// then left the launcher happily running stale output with nothing to
+        /// suggest a rebuild was needed - and that is not hypothetical: after
+        /// the player-accounts work landed, Start Backend kept serving a dist
+        /// with no auth routes at all, so "Sign in through Steam" silently did
+        /// nothing while the source on disk was perfectly correct. Build
+        /// artifacts are not tracked in git (rightly), so nothing else was ever
+        /// going to notice.
+        ///
+        /// Compares against src/ plus the build inputs that sit at the package
+        /// root. Deliberately does not walk node_modules - it is enormous, and
+        /// a dependency change worth rebuilding for moves package.json anyway.
+        /// </summary>
+        private static bool IsBuildStale(string packageDir, string outputMarker)
+        {
+            if (!File.Exists(outputMarker)) return true;
+
+            DateTime built = File.GetLastWriteTimeUtc(outputMarker);
+
+            string srcDir = Path.Combine(packageDir, "src");
+            if (Directory.Exists(srcDir))
+            {
+                foreach (string file in Directory.EnumerateFiles(srcDir, "*", SearchOption.AllDirectories))
+                {
+                    if (File.GetLastWriteTimeUtc(file) > built) return true;
+                }
+            }
+
+            foreach (string name in new[] { "package.json", "tsconfig.json", "vite.config.ts", "index.html", "overlay.html" })
+            {
+                string path = Path.Combine(packageDir, name);
+                if (File.Exists(path) && File.GetLastWriteTimeUtc(path) > built) return true;
+            }
+
+            return false;
+        }
+
+        private bool IsBackendStale => IsBuildStale(WebServerDir, Path.Combine(WebServerDir, "dist", "index.js"));
+
+        /// <summary>
+        /// The frontend matters here even though this service only launches the
+        /// backend process: the backend serves web/frontend/dist as its static
+        /// content, so a stale frontend build is served to every browser, the
+        /// launcher's own dashboard tab and the overlay alike.
+        /// </summary>
+        private bool IsFrontendStale => IsBuildStale(WebFrontendDir, Path.Combine(WebFrontendDir, "dist", "index.html"));
 
         /// <summary>
         /// Starts the backend as a managed child process. Runs the *built*
         /// output (`node dist/index.js`) rather than `npx tsx src/index.ts` -
         /// faster startup and fewer moving parts for a launcher-managed
-        /// background process (see Phase C plan). Builds once first if
-        /// dist/index.js doesn't exist yet.
+        /// background process (see Phase C plan). Rebuilds the backend, and
+        /// the frontend it serves, whenever their output is missing or older
+        /// than their sources (see IsBuildStale).
         /// </summary>
-        public async Task<DeployActionResult> StartBackendAsync(int port, string adminToken)
+        /// <param name="adminSteamIds">
+        /// Comma-separated SteamID64s the backend promotes to admin on Steam
+        /// sign-in (its ADMIN_STEAM_IDS). Optional, but with none set the first
+        /// account to sign in is an ordinary player and nobody can reach the
+        /// dashboard or hand out roles.
+        /// </param>
+        public async Task<DeployActionResult> StartBackendAsync(int port, string adminToken, string adminSteamIds = "")
         {
             if (IsBackendRunning)
             {
@@ -262,10 +320,24 @@ namespace IsleServerLauncher.Services
                 return new DeployActionResult { Success = false, Output = msg, ExitCode = -1 };
             }
 
-            if (!IsBackendBuilt)
+            if (IsBackendStale)
             {
-                _logger.Info("Backend not built yet - running npm run build first");
+                _logger.Info("Backend build is missing or older than its sources - running npm run build first");
                 var buildResult = await RunNpmAsync(WebServerDir, "run", "build");
+                if (!buildResult.Success)
+                {
+                    return buildResult;
+                }
+            }
+
+            // Built here rather than left to whoever last ran a terminal: this
+            // process serves web/frontend/dist, so a stale frontend reaches
+            // every browser, the dashboard tab and the overlay. Skipped
+            // entirely when it's up to date, so the usual start stays fast.
+            if (Directory.Exists(WebFrontendDir) && IsFrontendStale)
+            {
+                _logger.Info("Frontend build is missing or older than its sources - running npm run build first");
+                var buildResult = await RunNpmAsync(WebFrontendDir, "run", "build");
                 if (!buildResult.Success)
                 {
                     return buildResult;
@@ -287,6 +359,13 @@ namespace IsleServerLauncher.Services
                 psi.Environment["ADMIN_TOKEN"] = adminToken;
                 psi.Environment["PORT"] = port.ToString();
                 psi.Environment["ISLE_SAVED_DIR"] = ModSavedDir;
+                // Only set when configured: the backend treats empty and unset
+                // alike, but leaving it out entirely keeps its own startup
+                // warning about no admins being configured meaningful.
+                if (!string.IsNullOrWhiteSpace(adminSteamIds))
+                {
+                    psi.Environment["ADMIN_STEAM_IDS"] = adminSteamIds.Trim();
+                }
 
                 var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
 

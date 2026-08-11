@@ -880,6 +880,15 @@
                                             Style="{StaticResource ModernButtonStyle}"/>
                                 </Grid>
 
+                                <!-- Admin SteamID64s -->
+                                <TextBlock Text="Admin SteamID64s" FontSize="13" FontWeight="Bold"
+                                           Margin="0,0,0,5" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                <TextBlock Text="Comma-separated. These accounts become admins when they sign in through Steam. Leave empty and the first person to sign in is an ordinary player, with nobody able to reach the dashboard or hand out roles. Takes effect on the next Start Backend."
+                                           FontSize="11" TextWrapping="Wrap" Margin="0,0,0,5"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                <TextBox x:Name="txtWebControlAdminSteamIds" Height="35" VerticalContentAlignment="Center" Padding="5"
+                                         Margin="0,0,0,15"/>
+
                                 <!-- Status -->
                                 <Border CornerRadius="5" Padding="12" Margin="0,0,0,15" Background="{DynamicResource InputBackgroundBrush}"
                                         BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">

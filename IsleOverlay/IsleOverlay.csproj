@@ -6,6 +6,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <!-- For System.Windows.Forms.NotifyIcon only (see TrayIconService).
+         WPF has no tray-icon API of its own, and this app has no taskbar
+         button, no window chrome and no menu, so without a tray icon the
+         only way to quit is Task Manager. -->
+    <UseWindowsForms>true</UseWindowsForms>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <Version>0.1.0</Version>
     <FileVersion>0.1.0.0</FileVersion>
@@ -15,6 +20,17 @@
     <Product>IsleOverlay</Product>
     <Copyright>Copyright (c) 2026 Sibercat</Copyright>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- UseWindowsForms adds these as global usings, which then collide with
+         WPF's own types in every file: Application, MessageBox, Size and Point
+         all exist in both stacks and mean different things. This is a WPF app
+         that wants exactly one WinForms type (NotifyIcon), so the global
+         usings are dropped and TrayIconService.cs imports what it needs
+         explicitly. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- Same version as IsleServerLauncher's dashboard tab (M16) - the overlay

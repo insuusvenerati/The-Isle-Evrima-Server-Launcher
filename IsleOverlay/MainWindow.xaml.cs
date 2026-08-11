@@ -1,5 +1,6 @@
 using System.Windows;
 using IsleOverlay.Services;
+using Microsoft.Web.WebView2.Core;
 
 namespace IsleOverlay
 {
@@ -24,6 +25,7 @@ namespace IsleOverlay
         private readonly OverlayConfigService _configService = new();
         private readonly MapWindow _mapWindow = new();
         private GlobalHotkeyService? _hotkeys;
+        private TrayIconService? _tray;
         private OverlayConfiguration _config = new();
 
         private bool _interactive;
@@ -48,7 +50,13 @@ namespace IsleOverlay
             {
                 _tracker.Stop();
                 _hotkeys?.Dispose();
+                _tray?.Dispose();
                 _mapWindow.Close();
+                // MapWindow is a second top-level window, so WPF's default
+                // OnLastWindowClose shutdown mode would keep the process
+                // alive if it outlived this one. Being explicit also covers
+                // the tray "Exit" path, where nothing else would.
+                Application.Current.Shutdown();
             };
         }
 
@@ -71,7 +79,42 @@ namespace IsleOverlay
             _hotkeys.Initialize();
             List<string> failedHotkeys = RegisterConfiguredHotkeys();
 
-            await Task.WhenAll(EnsureContentLoadedAsync(), _mapWindow.InitializeAsync(_config));
+            // Created before the WebView2 work below, which can fail or hang:
+            // the way to quit should exist even when the overlay itself never
+            // manages to display anything.
+            _tray = new TrayIconService(_configService.SettingsPath, Close, ToggleHudVisibility);
+
+            // One environment, shared by both windows' WebView2 controls, and
+            // initialised one after the other rather than concurrently.
+            //
+            // EnsureCoreWebView2Async(null) makes each control build its *own*
+            // CoreWebView2Environment over the same default user data folder
+            // (IsleOverlay.exe.WebView2). A single folder may only back one
+            // environment, so two of them racing on it is a genuine conflict -
+            // and it presented exactly as you'd expect a race to: fine in
+            // Debug, but in a published Release build the HUD's WebView2
+            // failed to create and its window sat there blank white while the
+            // map window, having won the race, rendered normally.
+            CoreWebView2Environment? environment = null;
+            try
+            {
+                environment = await CoreWebView2Environment.CreateAsync();
+            }
+            catch (Exception ex)
+            {
+                ReportWebViewFailure(ex);
+                return;
+            }
+
+            await EnsureContentLoadedAsync(environment);
+            await _mapWindow.InitializeAsync(_config, environment);
+
+            // MapWindow.InitializeAsync has to Show() to get its WebView2 to
+            // render, but the tracker may already have decided both windows
+            // should be hidden (game not foreground) while that was in flight -
+            // leaving the map on screen over the desktop with no HUD beside it.
+            // Reconcile once both are up.
+            UpdateVisibility();
 
             // Reported after the content loads, not immediately after
             // registering: MessageBox.Show is modal and blocks this handler,
@@ -90,6 +133,7 @@ namespace IsleOverlay
             TryRegister(_config.ToggleHudHotkey, ToggleHudVisibility, "toggle HUD", failed);
             TryRegister(_config.ToggleInteractiveHotkey, () => SetInteractive(!_interactive), "toggle interactive mode", failed);
             TryRegister(_config.ToggleFullscreenMapHotkey, ToggleFullscreenMap, "toggle fullscreen map", failed);
+            TryRegister(_config.ExitHotkey, Close, "quit the overlay", failed);
             return failed;
         }
 
@@ -137,15 +181,15 @@ namespace IsleOverlay
         /// mount, before a post-navigation script would ever run) plus the
         /// overlay's own SteamId64 so OverlayApp knows which roster entry is you.
         /// </summary>
-        private async Task EnsureContentLoadedAsync()
+        private async Task EnsureContentLoadedAsync(CoreWebView2Environment environment)
         {
             try
             {
-                await webOverlay.EnsureCoreWebView2Async(null);
+                await webOverlay.EnsureCoreWebView2Async(environment);
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"IsleOverlay: WebView2 unavailable: {ex.Message}");
+                ReportWebViewFailure(ex);
                 return;
             }
 
@@ -160,6 +204,26 @@ namespace IsleOverlay
         private static string JsonStringLiteral(string value)
         {
             return "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        }
+
+        /// <summary>
+        /// Shown, not logged. This used to be a Debug.WriteLine, which does
+        /// not exist in a Release build - so the one failure mode that leaves
+        /// the overlay completely useless (no WebView2, therefore a blank
+        /// white box over the game and nothing else) was also the one that
+        /// gave the user no indication of what happened. Same reasoning as
+        /// ReportHotkeyFailures.
+        /// </summary>
+        private static void ReportWebViewFailure(Exception ex)
+        {
+            MessageBox.Show(
+                "The overlay could not start its web view, so it cannot display anything.\n\n"
+                + ex.Message
+                + "\n\nThe most likely cause is a missing WebView2 Runtime. It ships with "
+                + "Windows 11, but can be installed from Microsoft's Evergreen WebView2 page.",
+                "IsleOverlay",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
         }
 
         /// <summary>

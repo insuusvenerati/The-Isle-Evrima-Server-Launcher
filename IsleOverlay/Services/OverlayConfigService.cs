@@ -35,6 +35,13 @@ namespace IsleOverlay.Services
         public string ToggleHudHotkey { get; set; } = "Ctrl+Alt+H";
         public string ToggleInteractiveHotkey { get; set; } = "Ctrl+Alt+I";
         public string ToggleFullscreenMapHotkey { get; set; } = "Ctrl+Alt+M";
+
+        /// <summary>
+        /// Quits the app. A hotkey as well as the tray menu because the
+        /// overlay can end up covering things while the game holds focus, and
+        /// reaching for the mouse to find a tray icon is the wrong move then.
+        /// </summary>
+        public string ExitHotkey { get; set; } = "Ctrl+Alt+Q";
     }
 
     public class OverlayConfigService
@@ -80,6 +87,7 @@ namespace IsleOverlay.Services
             config.ToggleHudHotkey = GetValue(content, "ToggleHudHotkey") ?? "Ctrl+Alt+H";
             config.ToggleInteractiveHotkey = GetValue(content, "ToggleInteractiveHotkey") ?? "Ctrl+Alt+I";
             config.ToggleFullscreenMapHotkey = GetValue(content, "ToggleFullscreenMapHotkey") ?? "Ctrl+Alt+M";
+            config.ExitHotkey = GetValue(content, "ExitHotkey") ?? "Ctrl+Alt+Q";
             return config;
         }
 
@@ -94,6 +102,7 @@ namespace IsleOverlay.Services
                 $"ToggleHudHotkey={config.ToggleHudHotkey}",
                 $"ToggleInteractiveHotkey={config.ToggleInteractiveHotkey}",
                 $"ToggleFullscreenMapHotkey={config.ToggleFullscreenMapHotkey}",
+                $"ExitHotkey={config.ExitHotkey}",
             };
             File.WriteAllLines(_settingsPath, lines);
         }
