@@ -77,25 +77,46 @@ namespace IsleOverlay.Services
         }
 
         /// <summary>
-        /// Parses the `{"width":..,"height":..}` string OverlayApp.tsx's
-        /// usePanelSizeRef posts back across the WebView2 boundary (see its
-        /// comment) - shared by MainWindow's and MapWindow's own
-        /// WebMessageReceived handlers rather than duplicated in both.
+        /// Parses the `{"x":..,"y":..,"width":..,"height":..}` string
+        /// OverlayApp.tsx's usePanelSizeRef posts back across the WebView2
+        /// boundary (see its comment) - shared by every overlay window's
+        /// WebMessageReceived handler rather than duplicated in each.
         /// </summary>
         public static bool TryParseSize(string? json, out Size size)
         {
             size = default;
+            if (!TryParseRect(json, out Rect rect)) return false;
+            size = new Size(rect.Width, rect.Height);
+            return true;
+        }
+
+        /// <summary>
+        /// The full reported rect, position included. A panel that places
+        /// itself with CSS (the shortcut cluster pins itself bottom-left) can
+        /// be mirrored exactly, instead of both sides having to agree on an
+        /// offset constant - getting that agreement wrong is what previously
+        /// left the map's region revealing a slice of page its content wasn't
+        /// drawn in.
+        /// </summary>
+        public static bool TryParseRect(string? json, out Rect rect)
+        {
+            rect = default;
             if (json == null) return false;
 
             try
             {
                 using JsonDocument doc = JsonDocument.Parse(json);
-                size = new Size(doc.RootElement.GetProperty("width").GetDouble(), doc.RootElement.GetProperty("height").GetDouble());
+                JsonElement root = doc.RootElement;
+                // x/y are newer than width/height; default them so an older
+                // page build still yields a usable top-left rect.
+                double x = root.TryGetProperty("x", out JsonElement xe) ? xe.GetDouble() : 0;
+                double y = root.TryGetProperty("y", out JsonElement ye) ? ye.GetDouble() : 0;
+                rect = new Rect(x, y, root.GetProperty("width").GetDouble(), root.GetProperty("height").GetDouble());
                 return true;
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"IsleOverlay: bad panel-size message '{json}': {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"IsleOverlay: bad panel-rect message '{json}': {ex.Message}");
                 return false;
             }
         }

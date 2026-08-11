@@ -24,6 +24,7 @@ namespace IsleOverlay
         private readonly GameWindowTracker _tracker = new();
         private readonly OverlayConfigService _configService = new();
         private readonly MapWindow _mapWindow = new();
+        private readonly ShortcutsWindow _shortcutsWindow = new();
         private GlobalHotkeyService? _hotkeys;
         private TrayIconService? _tray;
         private OverlayConfiguration _config = new();
@@ -52,6 +53,7 @@ namespace IsleOverlay
                 _hotkeys?.Dispose();
                 _tray?.Dispose();
                 _mapWindow.Close();
+                _shortcutsWindow.Close();
                 // MapWindow is a second top-level window, so WPF's default
                 // OnLastWindowClose shutdown mode would keep the process
                 // alive if it outlived this one. Being explicit also covers
@@ -108,6 +110,7 @@ namespace IsleOverlay
 
             await EnsureContentLoadedAsync(environment);
             await _mapWindow.InitializeAsync(_config, environment);
+            await _shortcutsWindow.InitializeAsync(_config, environment);
 
             // MapWindow.InitializeAsync has to Show() to get its WebView2 to
             // render, but the tracker may already have decided both windows
@@ -252,6 +255,7 @@ namespace IsleOverlay
             Height = gameRect.Height;
 
             _mapWindow.UpdateGameRect(gameRect);
+            _shortcutsWindow.UpdateGameRect(gameRect);
         }
 
         private void OnGameForegroundChanged(bool isForeground)
@@ -275,6 +279,7 @@ namespace IsleOverlay
 
             Visibility = visibility;
             _mapWindow.Visibility = visibility;
+            _shortcutsWindow.Visibility = visibility;
         }
 
         private void ToggleHudVisibility()
@@ -318,6 +323,9 @@ namespace IsleOverlay
         {
             _interactive = interactive;
             _mapWindow.SetInteractive(interactive);
+            // Informational only - it never becomes clickable (see its class
+            // comment), it just labels the current mode.
+            _shortcutsWindow.PostMessage(interactive ? "interactive-on" : "interactive-off");
         }
     }
 }
