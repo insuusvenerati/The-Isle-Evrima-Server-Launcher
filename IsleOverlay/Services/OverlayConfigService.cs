@@ -56,7 +56,7 @@ namespace IsleOverlay.Services
         /// on what a server-side mod cannot reach.
         /// </summary>
         public int ReadoutRightPx { get; set; } = 24;
-        public int ReadoutBottomPx { get; set; } = 240;
+        public int ReadoutBottomPx { get; set; } = 420;
     }
 
     public class OverlayConfigService
@@ -104,7 +104,7 @@ namespace IsleOverlay.Services
             config.ToggleFullscreenMapHotkey = GetValue(content, "ToggleFullscreenMapHotkey") ?? "Ctrl+Alt+M";
             config.ExitHotkey = GetValue(content, "ExitHotkey") ?? "Ctrl+Alt+Q";
             config.ReadoutRightPx = GetInt(content, "ReadoutRightPx", 24);
-            config.ReadoutBottomPx = GetInt(content, "ReadoutBottomPx", 240);
+            config.ReadoutBottomPx = GetInt(content, "ReadoutBottomPx", 420);
             return config;
         }
 
