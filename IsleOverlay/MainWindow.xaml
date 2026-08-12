@@ -2,7 +2,6 @@
     x:Class="IsleOverlay.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
     Title="IsleOverlay"
     WindowStyle="None"
     Topmost="True"
@@ -10,10 +9,11 @@
     ShowActivated="False"
     ResizeMode="NoResize"
     WindowStartupLocation="Manual">
-    <!-- No AllowsTransparency/Background=Transparent here - the window's
-         shape (not its alpha) is what makes the game show through outside
-         the panels. See WindowRegionService for why. -->
-    <Grid>
-        <wv2:WebView2 x:Name="webOverlay" />
-    </Grid>
+    <!-- Deliberately empty. This window is the app's coordinator - game
+         tracker, global hotkeys (which need an HWND), tray icon, and the
+         lifetime of the other windows - but it draws nothing itself: its
+         region is zero and every visible panel is its own window. It used
+         to host the top-left stat HUD, which the bottom-right cluster made
+         redundant. See MainWindow.HudRegion. -->
+    <Grid />
 </Window>

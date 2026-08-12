@@ -31,12 +31,11 @@ namespace IsleOverlay
     /// </summary>
     public partial class MapWindow : Window
     {
-        // Vertical offset must clear MainWindow's own HUD region height plus
-        // a visible gap, so the two panels read as separate boxes rather
-        // than touching. Kept as a constant here (not measured live) to
-        // match MainWindow.HudRegion's height - if that changes, this needs
-        // to move with it.
-        private const double TopOffset = 202; // MainWindow HUD height (190) + gap (12)
+        // Used to be 202, to clear the top-left stat HUD. That HUD is gone
+        // (the bottom-right cluster made it redundant), so this is now just
+        // a margin from the top of the screen - otherwise the minimap would
+        // float with a screen-height gap of nothing above it.
+        private const double TopOffset = 16;
 
         // Placeholders only, used until the page's own size report arrives
         // (see OverlayApp.tsx's usePanelSizeRef / OnPanelSizeReported below) -

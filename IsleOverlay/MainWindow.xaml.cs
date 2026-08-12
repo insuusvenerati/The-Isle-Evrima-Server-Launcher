@@ -12,14 +12,24 @@ namespace IsleOverlay
     /// </summary>
     public partial class MainWindow : Window
     {
-        // Placeholder only, used until the page's own size report arrives
-        // (see OverlayApp.tsx's usePanelSizeRef / OnHudSizeReported below) -
-        // a hand-guessed constant like this is exactly what caused three
-        // separate visible bugs already (wrong HUD height, misaligned map
-        // content, a clipped skin panel), so it's no longer the source of
-        // truth for the real region, just what's shown for the brief window
-        // before WebView2 finishes navigating and JS's first report lands.
-        private static readonly Rect HudRegion = new(0, 0, 290, 190);
+        /// <summary>
+        /// Empty on purpose: this window draws nothing.
+        ///
+        /// It used to host the top-left stat HUD, but that duplicated the
+        /// bottom-right cluster once the hexes landed, so it was removed and
+        /// the two things it showed that weren't duplicated - species and the
+        /// condition alerts - moved into that cluster instead.
+        ///
+        /// The window itself stays because it is the app: it owns the game
+        /// tracker, the global hotkeys (which need an HWND for WM_HOTKEY),
+        /// the tray icon and the lifetime of every other window. It simply
+        /// has no content and no region, so nothing of it is ever on screen -
+        /// which also means it no longer needs a WebView2 at all.
+        /// </summary>
+        /// Explicitly zero rather than Rect.Empty, whose Left/Top are
+        /// infinity - that would come out of the DPI conversion as garbage
+        /// coordinates instead of an empty region.
+        private static readonly Rect HudRegion = new(0, 0, 0, 0);
 
         private readonly GameWindowTracker _tracker = new();
         private readonly OverlayConfigService _configService = new();
@@ -74,10 +84,6 @@ namespace IsleOverlay
         private async void OnLoaded(object sender, RoutedEventArgs e)
         {
             WindowRegionService.SetRegion(this, HudRegion);
-            // The HUD box has no clickable content of its own (stats +
-            // meters only - the skin panel lives on MapWindow now, see its
-            // comment), so unlike MapWindow it never needs to leave
-            // click-through mode.
             ClickThroughService.SetClickThrough(this, clickThrough: true);
 
             _tracker.GameWindowChanged += OnGameWindowChanged;
@@ -117,21 +123,6 @@ namespace IsleOverlay
                 return;
             }
 
-            // Must be visible while its WebView2 is created, or the control
-            // never establishes a rendering surface and the window shows the
-            // WPF default white forever - the document loads and its JS runs
-            // (it even reports its size back), so the only symptom is a blank
-            // white box over the game.
-            //
-            // MapWindow and PanelWindow always got this right by accident:
-            // both Show() as the first line of their own initialisers. This
-            // window doesn't, and the tracker will already have hidden it if
-            // the game isn't the foreground window when the overlay starts.
-            // UpdateVisibility below puts it back under the tracker's control
-            // once every WebView2 exists.
-            Visibility = Visibility.Visible;
-
-            await EnsureContentLoadedAsync(environment);
             await _mapWindow.InitializeAsync(_config, environment);
 
             BuildPanels();
@@ -235,31 +226,6 @@ namespace IsleOverlay
         /// mount, before a post-navigation script would ever run) plus the
         /// overlay's own SteamId64 so OverlayApp knows which roster entry is you.
         /// </summary>
-        private async Task EnsureContentLoadedAsync(CoreWebView2Environment environment)
-        {
-            try
-            {
-                await webOverlay.EnsureCoreWebView2Async(environment);
-            }
-            catch (Exception ex)
-            {
-                ReportWebViewFailure(ex);
-                return;
-            }
-
-            await webOverlay.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
-                $"localStorage.setItem('isle-overlay-steamid', {JsonStringLiteral(_config.SteamId64)});" +
-                $"localStorage.setItem('isle-admin-token', {JsonStringLiteral(_config.AdminToken)});");
-
-            webOverlay.CoreWebView2.WebMessageReceived += OnHudSizeReported;
-            webOverlay.CoreWebView2.Navigate($"http://{_config.BackendHost}:{_config.BackendPort}/overlay.html?panel=hud");
-        }
-
-        private static string JsonStringLiteral(string value)
-        {
-            return "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
-        }
-
         /// <summary>
         /// Shown, not logged. This used to be a Debug.WriteLine, which does
         /// not exist in a Release build - so the one failure mode that leaves
@@ -278,18 +244,6 @@ namespace IsleOverlay
                 "IsleOverlay",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
-        }
-
-        /// <summary>
-        /// The exact-fit counterpart to HudRegion's placeholder - see
-        /// usePanelSizeRef's comment on the frontend side for why.
-        /// </summary>
-        private void OnHudSizeReported(object? sender, Microsoft.Web.WebView2.Core.CoreWebView2WebMessageReceivedEventArgs e)
-        {
-            if (WindowRegionService.TryParseSize(e.TryGetWebMessageAsString(), out Size size))
-            {
-                WindowRegionService.SetRegion(this, new Rect(0, 0, size.Width, size.Height));
-            }
         }
 
         private void OnGameWindowChanged(Rect gameRect)
